@@ -679,6 +679,7 @@ function classify(l, PM) {
 function mimRateOn(d) { for (var i = 0; i < DB.mimrates.length; i++) { var r = DB.mimrates[i]; if (r.start <= d && d <= r.end) return r; } return { name: 'No MiM rate set', weekly: 0, arcade: 0, bonus: 0 }; }
 function aliasOf(u) { u = up(u); return DB.aliases[u] || u; }
 // MiM order → rep: HR match wins, otherwise the NTID on the MiM report (through RTBDI ID links)
+function mimDay(m) { return m.banact || m.date; }   // MiM pays in the week of its BAN ActDate
 function mimNtid(o, m) { var a = DB.mimassign && DB.mimassign[o]; return a ? up(a.ntid) : (m.ntid ? aliasOf(m.ntid) : ''); }
 function mimUnmatched(o, m) { var id = mimNtid(o, m); return !id || !rosterMap()[id]; }
 function rosterMap() { var m = {}; DB.roster.forEach(function (r) { m[up(r.ntid)] = r; }); return m; }
@@ -719,9 +720,9 @@ function buildPeriod(ws) {
   });
   for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date >= ws && a.date <= we) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
   for (var o in DB.mimacts) {
-    var m = DB.mimacts[o]; if (m.date < ws || m.date > we || mimUnmatched(o, m)) continue;
+    var m = DB.mimacts[o], md = mimDay(m); if (md < ws || md > we || mimUnmatched(o, m)) continue;
     var rr = rep(mimNtid(o, m));
-    if (m.status === 'Active') { var rt = mimRateOn(m.date); rr.mim.push({ date: m.date, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus }); }
+    if (m.status === 'Active') { var rt = mimRateOn(md); rr.mim.push({ date: md, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus }); }
     else rr.mimPending.push({ order: o });
   }
   mimDeactMatches().forEach(function (x) { if (x.match && x.cancel >= ws && x.cancel <= we) rep(x.match.ntid).chargebacks.push({ amount: x.amount, what: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, date: x.cancel }); });
@@ -754,7 +755,7 @@ function mimDeactMatches() {
     var row = { key: k, cancel: x.cancel, banact: x.banact, last4: x.last4, rep: x.rep, lines: x.lines, match: null, amount: 0, flag: '' };
     if (x.assignTo) { row.match = { ntid: x.assignTo, order: 'assigned by HR' }; var r0 = mimRateOn(x.banact); row.amount = x.lines * (+r0.weekly + +r0.arcade); row.result = 'Assigned by HR · charged at ' + r0.name; }
     else if (cands.length === 1) {
-      var c = cands[0], rt = mimRateOn(c.m.date);
+      var c = cands[0], rt = mimRateOn(mimDay(c.m));
       if (mimUnmatched(c.order, c.m)) { row.flag = 'Matched order ' + c.order + ', but that order has no rep yet. Match it on the Match MiM tab'; }
       else { row.match = { ntid: mimNtid(c.order, c.m), order: c.order }; row.amount = x.lines * (+rt.weekly + +rt.arcade); row.result = 'Charged back ' + x.lines + ' × (' + money(+rt.weekly) + ' + ' + money(+rt.arcade) + ') = ' + money(row.amount) + ' · paid at ' + rt.name; }
     } else row.flag = cands.length ? cands.length + " orders share BAN ••" + x.last4 + "; can't tell which" : 'No MiM activation found for BAN ••' + x.last4 + ' activated ' + x.banact + ' in the loaded MiM activation reports';
@@ -1036,12 +1037,12 @@ function cbTemplate() { var wb = XLSX.utils.book_new(); XLSX.utils.book_append_s
 
 function renderMim() {
   var acts = [], RM = rosterMap(), paid = 0, pend = 0, flagA = 0;
-  for (var o in DB.mimacts) { var m = DB.mimacts[o], rt = mimRateOn(m.date), res, st = '';
+  for (var o in DB.mimacts) { var m = DB.mimacts[o], rt = mimRateOn(mimDay(m)), res, st = '';
     if (mimUnmatched(o, m)) { res = 'FLAG · no rep matched, not paid. Match it on the Match MiM tab'; st = 'f'; flagA++; }
     else if (m.status !== 'Active') { res = 'Pending or canceled · pays once Active'; st = 'p'; pend++; }
     else { res = 'Paid · ' + m.lines + ' × (' + money(+rt.weekly) + ' weekly + ' + money(+rt.arcade) + ' Arcade) · ' + rt.name; paid += m.lines; }
     acts.push({ o: o, m: m, res: res, st: st }); }
-  acts.sort(function (a, b) { return a.m.date < b.m.date ? 1 : -1; });
+  acts.sort(function (a, b) { return mimDay(a.m) < mimDay(b.m) ? 1 : -1; });
   var de = mimDeactMatches(), matched = de.filter(function (x) { return x.match; }).length;
   var P = payRows(), under = P.rows.filter(function (x) { return x.c.retCut > 0; }), held = 0; under.forEach(function (x) { held += x.c.retCut; });
   var h = head('MiM & retention', 'MiM lines pay the spiff rate in effect on their activation date. Deacts are matched to the MiM order by the last 4 of the BAN (and BAN activation date when needed) and charged back at the rate that was paid. Anything that can\'t be matched is flagged and not charged.', weekPicker());
@@ -1050,8 +1051,8 @@ function renderMim() {
   h += '<div class="card"><h3>MiM deactivations</h3><div class="tw"><table class="tbl"><tr><th>Canceled</th><th>BAN activated</th><th>BAN</th><th>Rep on deact report</th><th class="r">Lines</th><th>Result</th><th></th></tr>';
   de.forEach(function (x) { h += '<tr class="' + (x.flag ? 'fl' : '') + '"><td>' + dayLabel(x.cancel) + '</td><td>' + (x.banact ? dayLabel(x.banact) : '') + '</td><td>••' + esc(x.last4) + '</td><td>' + esc(x.rep) + '</td><td class="r">' + x.lines + '</td><td class="' + (x.flag ? 'neg b' : 'ok') + '">' + esc(x.flag ? 'FLAG · ' + x.flag : x.result) + '</td><td>' + (x.flag && role === 'admin' ? '<button class="btn ghost sm" onclick="assignDeact(\'' + x.key + '\')">Assign to rep</button>' : '') + '</td></tr>'; });
   if (!de.length) h += '<tr><td colspan="7" class="empty">No MiM deacts loaded.</td></tr>';
-  h += '</table></div></div><div class="card"><h3>MiM activations</h3><div class="tw"><table class="tbl"><tr><th>Date</th><th>Order #</th><th>BAN</th><th>Rep</th><th>Store</th><th>Status</th><th class="r">Lines</th><th>Result</th></tr>';
-  acts.slice(0, 400).forEach(function (a) { h += '<tr class="' + (a.st === 'f' ? 'fl' : '') + '"><td>' + dayLabel(a.m.date) + '</td><td>' + esc(a.o) + '</td><td>••' + esc(a.m.last4) + '</td><td>' + esc(a.m.rep) + (DB.mimassign[a.o] ? '<div class="ok sm">Matched by HR to ' + esc(DB.mimassign[a.o].ntid) + '</div>' : '') + '</td><td>' + esc(String(a.m.store || '').split(' : ')[1] || a.m.store) + '</td><td>' + esc(a.m.status) + '</td><td class="r">' + a.m.lines + '</td><td class="' + (a.st === 'f' ? 'neg b' : a.st === 'p' ? 'warn' : 'ok') + '">' + esc(a.res) + '</td></tr>'; });
+  h += '</table></div></div><div class="card"><h3>MiM activations</h3><div class="tw"><table class="tbl"><tr><th>BAN ActDate</th><th>Order #</th><th>BAN</th><th>Rep</th><th>Store</th><th>Status</th><th class="r">Lines</th><th>Result</th></tr>';
+  acts.slice(0, 400).forEach(function (a) { h += '<tr class="' + (a.st === 'f' ? 'fl' : '') + '"><td>' + dayLabel(mimDay(a.m)) + '</td><td>' + esc(a.o) + '</td><td>••' + esc(a.m.last4) + '</td><td>' + esc(a.m.rep) + (DB.mimassign[a.o] ? '<div class="ok sm">Matched by HR to ' + esc(DB.mimassign[a.o].ntid) + '</div>' : '') + '</td><td>' + esc(String(a.m.store || '').split(' : ')[1] || a.m.store) + '</td><td>' + esc(a.m.status) + '</td><td class="r">' + a.m.lines + '</td><td class="' + (a.st === 'f' ? 'neg b' : a.st === 'p' ? 'warn' : 'ok') + '">' + esc(a.res) + '</td></tr>'; });
   if (!acts.length) h += '<tr><td colspan="8" class="empty">No MiM activation reports loaded.</td></tr>';
   h += '</table></div></div><div class="card"><h3>Retention under ' + Math.round(RATES['RETENTION MIN'] * 100) + '% (' + esc(DB.settings.retentionColumn) + (DB.retention.asOf ? ', as of ' + dayLabel(DB.retention.asOf) : '') + ')</h3><p class="mut sm">Half of each rep\'s new voice pay (new lines, BYOD, free lines) is held back for the week. Reps with no retention on file pay in full.</p><table class="tbl"><tr><th>Rep</th><th>NTID</th><th>Store</th><th class="r">Retention</th><th class="r">New voice pay</th><th class="r">Held back</th></tr>';
   under.sort(function (a, b) { return a.r.retention - b.r.retention; }).forEach(function (x) { h += '<tr><td><b>' + esc(x.r.name) + '</b></td><td>' + esc(x.r.ntid) + '</td><td>' + esc(niceStore(x.r.store)) + '</td><td class="r neg b">' + (x.r.retention * 100).toFixed(1) + '%</td><td class="r">' + money(x.c.mrcPay) + '</td><td class="r neg b">' + money(-x.c.retCut) + '</td></tr>'; });
@@ -1061,16 +1062,16 @@ function renderMim() {
 function renderMimMatch() {
   var RM = rosterMap(), open = [], done = [];
   for (var o in DB.mimacts) { var m = DB.mimacts[o]; if (DB.mimassign[o]) done.push({ o: o, m: m, a: DB.mimassign[o] }); else if (mimUnmatched(o, m)) open.push({ o: o, m: m, why: m.ntid ? 'NTID ' + aliasOf(m.ntid) + ' is not on the roster' : 'No NTID on the MiM report' }); }
-  open.sort(function (a, b) { return a.m.date < b.m.date ? 1 : -1; }); done.sort(function (a, b) { return a.a.at < b.a.at ? 1 : -1; });
+  open.sort(function (a, b) { return mimDay(a.m) < mimDay(b.m) ? 1 : -1; }); done.sort(function (a, b) { return a.a.at < b.a.at ? 1 : -1; });
   var opts = DB.roster.slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (r) { return '<option value="' + esc(up(r.ntid) + ' · ' + r.name + (r.store ? ' · ' + niceStore(r.store) : '')) + '">'; }).join('');
   var h = head('Match MiM', 'MiM orders whose rep is Unknown or whose NTID isn\'t on the roster aren\'t paid. Once you know who sold it, pick the rep and click Match. The order then pays that rep at the spiff rate for its date, and any deact on it is charged back to them. Matches stay in place when the MiM report is loaded again.', '');
   h += '<div class="kpis">' + card('Needs a rep', open.length, 'not paid until matched', open.length ? 'color:#9A3412' : '') + card('Matched by HR', done.length, 'paying the matched rep') + '</div>';
   h += '<datalist id="replist">' + opts + '</datalist>';
-  h += '<div class="card"><h3>Needs a rep</h3><div class="tw"><table class="tbl"><tr><th>Date</th><th>Order #</th><th>BAN</th><th>Rep on MiM report</th><th>Store</th><th>Status</th><th class="r">Lines</th><th>Why</th><th>Match to rep</th></tr>';
-  open.forEach(function (x) { h += '<tr class="fl"><td>' + dayLabel(x.m.date) + '</td><td>' + esc(x.o) + '</td><td>••' + esc(x.m.last4) + '</td><td>' + esc(x.m.rep) + '</td><td>' + esc(String(x.m.store || '').split(' : ')[1] || x.m.store || '') + '</td><td>' + esc(x.m.status) + '</td><td class="r">' + x.m.lines + '</td><td class="neg sm">' + esc(x.why) + '</td><td class="nw"><input id="mm-' + esc(x.o) + '" list="replist" placeholder="Type a name or NTID" style="min-width:220px"> <button class="btn sm" onclick="matchMim(\'' + esc(x.o) + '\')">Match</button></td></tr>'; });
+  h += '<div class="card"><h3>Needs a rep</h3><div class="tw"><table class="tbl"><tr><th>BAN ActDate</th><th>Order #</th><th>BAN</th><th>Rep on MiM report</th><th>Store</th><th>Status</th><th class="r">Lines</th><th>Why</th><th>Match to rep</th></tr>';
+  open.forEach(function (x) { h += '<tr class="fl"><td>' + dayLabel(mimDay(x.m)) + '</td><td>' + esc(x.o) + '</td><td>••' + esc(x.m.last4) + '</td><td>' + esc(x.m.rep) + '</td><td>' + esc(String(x.m.store || '').split(' : ')[1] || x.m.store || '') + '</td><td>' + esc(x.m.status) + '</td><td class="r">' + x.m.lines + '</td><td class="neg sm">' + esc(x.why) + '</td><td class="nw"><input id="mm-' + esc(x.o) + '" list="replist" placeholder="Type a name or NTID" style="min-width:220px"> <button class="btn sm" onclick="matchMim(\'' + esc(x.o) + '\')">Match</button></td></tr>'; });
   if (!open.length) h += '<tr><td colspan="9" class="empty">Every MiM order has a rep.</td></tr>';
-  h += '</table></div></div><div class="card"><h3>Matched by HR</h3><div class="tw"><table class="tbl"><tr><th>Date</th><th>Order #</th><th>BAN</th><th>Rep on MiM report</th><th>Paid to</th><th>Matched by</th><th>When</th><th></th></tr>';
-  done.forEach(function (x) { var r = RM[up(x.a.ntid)] || {}; h += '<tr><td>' + dayLabel(x.m.date) + '</td><td>' + esc(x.o) + '</td><td>••' + esc(x.m.last4) + '</td><td>' + esc(x.m.rep) + '</td><td><b>' + esc(r.name || x.a.ntid) + '</b> · ' + esc(x.a.ntid) + '</td><td>' + esc(x.a.by || '') + '</td><td>' + esc(x.a.at ? new Date(x.a.at).toLocaleString() : '') + '</td><td><button class="btn ghost sm" onclick="unmatchMim(\'' + esc(x.o) + '\')">Undo</button></td></tr>'; });
+  h += '</table></div></div><div class="card"><h3>Matched by HR</h3><div class="tw"><table class="tbl"><tr><th>BAN ActDate</th><th>Order #</th><th>BAN</th><th>Rep on MiM report</th><th>Paid to</th><th>Matched by</th><th>When</th><th></th></tr>';
+  done.forEach(function (x) { var r = RM[up(x.a.ntid)] || {}; h += '<tr><td>' + dayLabel(mimDay(x.m)) + '</td><td>' + esc(x.o) + '</td><td>••' + esc(x.m.last4) + '</td><td>' + esc(x.m.rep) + '</td><td><b>' + esc(r.name || x.a.ntid) + '</b> · ' + esc(x.a.ntid) + '</td><td>' + esc(x.a.by || '') + '</td><td>' + esc(x.a.at ? new Date(x.a.at).toLocaleString() : '') + '</td><td><button class="btn ghost sm" onclick="unmatchMim(\'' + esc(x.o) + '\')">Undo</button></td></tr>'; });
   if (!done.length) h += '<tr><td colspan="8" class="empty">No HR matches yet.</td></tr>';
   html(h + '</table></div></div>');
 }
