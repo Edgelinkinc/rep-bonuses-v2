@@ -333,18 +333,31 @@ function computeRep(rep) {
   return out;
 }
 
-function moneyLeft(rep, c) {
+function moneyLeft(rep, c, closed) {
   var b = [];
+  var lowAff = rep.affirm.filter(function (a) { return a.acc < RATES['AFFIRM MIN']; }).length;
+  if (closed) {
+    // the week is closed out: final wording, nothing left to fix
+    if (c.next) b.push('You finished <b>' + money(c.next.togo) + '</b> short of the ' + c.next.pct + '% accessory tier' + (c.accProfit > 0 ? '. Reaching it would have added about <b>+' + money(c.next.gain) + '</b>.' : '.'));
+    if (c.swaps) b.push(plural(c.swaps, 'upgrade') + ' had no device sold and paid $0. With the device sold, ' + (c.swaps === 1 ? 'it' : 'each') + ' would have paid <b>$2</b>, or <b>$3</b> with Metro Complete or Advanced.');
+    if (c.upgNoProt) b.push(plural(c.upgNoProt, 'upgrade') + ' went out without Metro Complete or Advanced and paid <b>$2</b> instead of $3.');
+    if (c.noFeat) b.push(plural(c.noFeat, 'new line') + ' went out without $10+ in features incl. Metro Complete or Advanced. With them, you would have made <b>+' + money(c.noFeatGain) + '</b> more.');
+    if (c.hintNoPay) b.push(plural(c.hintNoPay, 'Home Internet line') + ' had no gateway sold and paid $0. With the gateway sold, each would have paid <b>$10</b> in Arcade.');
+    if (c.underPlan) b.push(plural(c.underPlan, 'line') + (c.underPlan === 1 ? ' was on a plan' : ' were on plans') + ' under the pay table and paid $0. A $30+ plan would have paid <b>$2–$3</b>.');
+    if (lowAff) b.push(plural(lowAff, 'Affirm sale') + ' had under $150 in accessories and paid $5. With <b>$150+</b>, each would have paid <b>$15</b>.');
+    if (!rep.mim.length) b.push('No MiM this week. Each MiM line would have paid <b>$20</b> weekly + <b>$10</b> in Arcade, plus <b>$10</b> with $75+ in accessories.');
+    if (b.length < 3 && !rep.affirm.length) b.push('No Affirm sales this week. Each one with <b>$150+</b> in accessories would have paid <b>$15</b> (monthly).');
+  } else {
   if (c.next) b.push('<b>' + money(c.next.togo) + '</b> more in accessories moves you to ' + c.next.pct + '%' + (c.accProfit > 0 ? ', worth about <b>+' + money(c.next.gain) + '</b> on what you’ve sold so far.' : '.'));
   if (c.swaps) b.push(plural(c.swaps, 'upgrade') + ' had no device sold, so ' + (c.swaps === 1 ? 'it' : 'they') + ' paid $0. Selling the device pays <b>$2</b>, or <b>$3</b> with Metro Complete or Advanced.');
   if (c.upgNoProt) b.push(plural(c.upgNoProt, 'upgrade') + ' went out without Metro Complete or Advanced: <b>$2</b> instead of $3.');
   if (c.noFeat) b.push(plural(c.noFeat, 'new line') + ' went out without $10+ in features incl. Metro Complete or Advanced. With them: <b>+' + money(c.noFeatGain) + '</b>.');
   if (c.hintNoPay) b.push(plural(c.hintNoPay, 'Home Internet line') + ' had no gateway sold: $0. A new HINT with the gateway sold pays <b>$10</b> in Arcade.');
   if (c.underPlan) b.push(plural(c.underPlan, 'line') + (c.underPlan === 1 ? ' was on a plan' : ' were on plans') + ' under the pay table and paid $0. A $30+ plan pays <b>$2–$3</b>.');
-  var lowAff = rep.affirm.filter(function (a) { return a.acc < RATES['AFFIRM MIN']; }).length;
   if (lowAff) b.push(plural(lowAff, 'Affirm sale') + ' had under $150 in accessories and paid $5. <b>$150+</b> pays <b>$15</b>.');
   if (!rep.mim.length) b.push('No MiM yet. Each MiM line pays <b>$20</b> weekly + <b>$10</b> in Arcade, plus <b>$10</b> when the sale has $75+ in accessories.');
   if (b.length < 3 && !rep.affirm.length) b.push('Every Affirm sale with <b>$150+</b> in accessories pays <b>$15</b> (monthly).');
+  }
   return b.slice(0, 5).map(function (h) {
     var parts = [], re = /<b>(.*?)<\/b>/g, last = 0, m;
     while ((m = re.exec(h))) { if (m.index > last) parts.push({ t: h.slice(last, m.index), st: '' }); parts.push({ t: m[1], st: 'font-weight: 700' }); last = re.lastIndex; }
@@ -449,7 +462,7 @@ function slipVals(data, ntid) {
     tierText: c.next ? money(c.next.togo) + ' more' : 'Top tier',
     tierTo: c.next ? ' to Tier ' + (ACC_TIERS.map(function (t) { return Math.round(t[1] * 100); }).indexOf(c.next.pct) + 1) + ' (' + c.next.pct + '%)' : ' · 17%',
     tierBar: 'width: ' + (c.next ? c.next.bar : 100) + '%; height: 100%; background: #E5007E',
-    arcRows: arcRows, days: byDay(rep, c, data.period), bullets: moneyLeft(rep, c),
+    arcRows: arcRows, days: byDay(rep, c, data.period), bullets: moneyLeft(rep, c, addDays(data.period.start, 6) < todayIso()),
     tierShort: 'Accessory tier ' + (ACC_TIERS.map(function (t) { return t[1]; }).indexOf(c.tierPct > 0 ? c.tierPct : 0.08) + 1) + ' · ' + Math.round((c.tierPct || 0.08) * 100) + '%',
     accSold: money(c.accSales) + ' sold',
     summary: (function () {
