@@ -1138,9 +1138,10 @@ function assignDeact(k) { var id = aliasOf(prompt('NTID of the rep to charge for
 function renderRoster() {
   var f = UI.rosterFilter, rows = DB.roster.map(function (r) { var s = DB.status[up(r.ntid)] || { status: 'Active' }; return { r: r, s: s }; });
   function cnt(k) { return rows.filter(function (x) { return k === 'All' || x.s.status === k; }).length; }
-  var h = head('Rep roster & status', 'Change a rep\'s coach or home store right in the table (it saves when you leave the box). Mark a rep <b>Inactive</b> (leave, transfer, not on the schedule) or <b>Terminated</b> with an effective date. Sales through that date still pay on the final payout; anything sold after it is not paid and gets flagged. Inactive reps can\'t sign in; terminated reps can see their final pay until the final payout.', '<button class="btn ghost" onclick="exportRoster()">Export</button>');
+  var h = head('Rep roster & status', 'Change a rep\'s coach or home store from the drop-downs in the table; it saves as soon as you pick. Add a new coach or store above and it shows up in every drop-down. Mark a rep <b>Inactive</b> (leave, transfer, not on the schedule) or <b>Terminated</b> with an effective date. Sales through that date still pay on the final payout; anything sold after it is not paid and gets flagged. Inactive reps can\'t sign in; terminated reps can see their final pay until the final payout.', '<button class="btn ghost" onclick="exportRoster()">Export</button>');
   h += '<div class="kpis">' + ['All', 'Active', 'Inactive', 'Terminated'].map(function (k) { return '<button class="kpi pick' + (f === k ? ' on' : '') + '" onclick="UI.rosterFilter=\'' + k + '\';render()"><div class="kl">' + k + '</div><div class="kv">' + cnt(k) + '</div></button>'; }).join('') + '</div>';
-  h += '<div class="card"><h3>Add or update a rep</h3><div class="bar"><input id="ro-ntid" placeholder="NTID"><input id="ro-name" placeholder="First and last name" style="flex:2"><input id="ro-coach" placeholder="Coach" list="coachlist"><input id="ro-store" placeholder="Home store (e.g. RI-BROAD ST)"><button class="btn" onclick="saveRosterRep()">Save</button></div>' +
+  h += '<div class="card"><h3>Add or update a rep</h3><div class="bar"><input id="ro-ntid" placeholder="NTID"><input id="ro-name" placeholder="First and last name" style="flex:2"><select id="ro-coach">' + coachOpts('TBD') + '</select><select id="ro-store">' + storeOpts('') + '</select><button class="btn" onclick="saveRosterRep()">Save</button></div>' +
+    '<div class="bar"><input id="new-coach" placeholder="New coach name"><button class="btn ghost" onclick="addRosterList(\'coach\')">Add coach</button><input id="new-store" placeholder="New store (e.g. RI-BROAD ST)"><button class="btn ghost" onclick="addRosterList(\'store\')">Add store</button></div>' +
     '<datalist id="coachlist">' + Object.keys(coachSet()).map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>' +
     '<div class="bar"><input id="al-from" placeholder="RTBDI user ID (e.g. GBN99420)"><input id="al-to" placeholder="sells for NTID (e.g. XBD67143)"><button class="btn ghost" onclick="saveAlias()">Link RTBDI ID</button><span class="mut sm">' + Object.keys(DB.aliases).map(function (k) { return esc(k) + ' → ' + esc(DB.aliases[k]); }).join(' · ') + '</span></div></div>';
   h += '<div class="bar"><input placeholder="Search" value="' + esc(UI.q) + '" oninput="UI.q=this.value;clearTimeout(window._qt);window._qt=setTimeout(render,250)"></div>';
@@ -1150,19 +1151,28 @@ function renderRoster() {
     .sort(function (a, b) { var o = { Terminated: 0, Inactive: 1, Active: 2 }; return (o[a.s.status] - o[b.s.status]) || (a.r.name < b.r.name ? -1 : 1); })
     .forEach(function (x) {
       var n = up(x.r.ntid), chip = x.s.status === 'Terminated' ? 'chip dark' : x.s.status === 'Inactive' ? 'chip grey' : 'chip green';
-      h += '<tr><td><b>' + esc(x.r.name) + '</b></td><td>' + esc(n) + '</td><td>' + (role === 'admin' ? '<input class="ed" list="coachlist" value="' + esc(x.r.coach) + '" onchange="setRosterField(\'' + n + '\',\'coach\',this.value)" style="min-width:140px">' : esc(x.r.coach)) + '</td><td>' + (role === 'admin' ? '<input class="ed" list="storelist" value="' + esc(x.r.store) + '" onchange="setRosterField(\'' + n + '\',\'store\',this.value)" style="min-width:190px" title="' + esc(niceStore(x.r.store)) + '">' : esc(niceStore(x.r.store))) + '</td><td><span class="' + chip + '">' + esc(x.s.status) + '</span></td><td>' + (x.s.date ? dayLabel(x.s.date) : '—') + '</td><td class="mut sm">' + esc(x.s.note || '') + (x.s.by ? ' · ' + esc(x.s.by) : '') + '</td><td class="nw">' +
+      h += '<tr><td><b>' + esc(x.r.name) + '</b></td><td>' + esc(n) + '</td><td>' + (role === 'admin' ? '<select class="ed" onchange="setRosterField(\'' + n + '\',\'coach\',this.value)" style="min-width:150px">' + coachOpts(x.r.coach) + '</select>' : esc(x.r.coach)) + '</td><td>' + (role === 'admin' ? '<select class="ed" onchange="setRosterField(\'' + n + '\',\'store\',this.value)" style="min-width:200px">' + storeOpts(x.r.store) + '</select>' : esc(niceStore(x.r.store))) + '</td><td><span class="' + chip + '">' + esc(x.s.status) + '</span></td><td>' + (x.s.date ? dayLabel(x.s.date) : '—') + '</td><td class="mut sm">' + esc(x.s.note || '') + (x.s.by ? ' · ' + esc(x.s.by) : '') + '</td><td class="nw">' +
         (role !== 'admin' ? '' : x.s.status === 'Active' ? '<button class="btn ghost sm" onclick="setStatus(\'' + n + '\',\'Inactive\')">Mark inactive</button> <button class="btn warnb sm" onclick="setStatus(\'' + n + '\',\'Terminated\')">Terminate</button>' : '<button class="btn ghost sm" onclick="setStatus(\'' + n + '\',\'Active\')">Reactivate</button>') + '</td></tr>';
     });
   html(h + '</table></div></div>');
 }
-function storeSet() { var s = {}; DB.roster.forEach(function (r) { String(r.store || '').split(', ').forEach(function (x) { if (x) s[x] = 1; }); }); return s; }
+function storeSet() { var s = {}; (DB.settings.storeList || []).forEach(function (x) { s[x] = 1; }); DB.roster.forEach(function (r) { String(r.store || '').split(', ').forEach(function (x) { if (x) s[x] = 1; }); }); return s; }
+function coachOpts(cur) { var l = Object.keys(coachSet()).sort(); return '<option value="TBD"' + (!cur || cur === 'TBD' ? ' selected' : '') + '>TBD</option>' + l.map(function (c) { return '<option' + (c === cur ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join(''); }
+function storeOpts(cur) { var l = Object.keys(storeSet()).sort(); if (cur && l.indexOf(cur) < 0) l.unshift(cur); return '<option value=""' + (!cur ? ' selected' : '') + '>— No store —</option>' + l.map(function (c) { return '<option value="' + esc(c) + '"' + (c === cur ? ' selected' : '') + '>' + esc(niceStore(c)) + '</option>'; }).join(''); }
+function addRosterList(kind) {
+  var el = $(kind === 'coach' ? 'new-coach' : 'new-store'), v = (el.value || '').replace(/\s+/g, ' ').trim(); if (!v) return;
+  if (kind === 'store') v = v.toUpperCase();
+  var key = kind === 'coach' ? 'coachList' : 'storeList', set = kind === 'coach' ? coachSet() : storeSet();
+  if (set[v]) { toast(v + ' is already on the list.'); return; }
+  DB.settings[key] = (DB.settings[key] || []).concat([v]); dbSave('settings', null, (kind === 'coach' ? 'Coach' : 'Store') + ' added: ' + v); toast(v + ' added.'); render();
+}
 function setRosterField(n, f, v) {
   var r = DB.roster.filter(function (x) { return up(x.ntid) === n; })[0]; if (!r) return;
   v = String(v || '').replace(/\s+/g, ' ').trim(); if (f === 'coach' && !v) v = 'TBD';
   if (r[f] === v) return; var was = r[f]; r[f] = v;
   dbSave('roster', null, n + ' ' + (f === 'coach' ? 'coach' : 'home store') + ': ' + (was || '—') + ' → ' + (v || '—')); toast(r.name + ' updated.'); render();
 }
-function coachSet() { var s = {}; DB.roster.forEach(function (r) { if (r.coach) s[r.coach] = 1; }); return s; }
+function coachSet() { var s = {}; (DB.settings.coachList || []).forEach(function (c) { s[c] = 1; }); DB.roster.forEach(function (r) { if (r.coach && r.coach !== 'TBD') s[r.coach] = 1; }); return s; }
 function setStatus(n, st) {
   if (st === 'Active') { delete DB.status[n]; dbSave('status', null, n + ' reactivated'); render(); return; }
   var d = prompt(st + ' effective date (YYYY-MM-DD):', todayIso()); if (!d) return; d = parseDate(d); if (!d) { toast('Use a date like 2026-12-08.'); return; }
@@ -1172,7 +1182,7 @@ function setStatus(n, st) {
 function saveRosterRep() {
   var n = up($('ro-ntid').value), nm = $('ro-name').value.replace(/\s+/g, ' ').trim(); if (!n || !nm) { toast('NTID and name are required.'); return; }
   var ex = DB.roster.filter(function (r) { return up(r.ntid) === n; })[0];
-  if (ex) { ex.name = nm; ex.coach = $('ro-coach').value || ex.coach; ex.store = $('ro-store').value || ex.store; } else DB.roster.push({ ntid: n, name: nm, coach: $('ro-coach').value || 'TBD', store: $('ro-store').value || '' });
+  if (ex) { ex.name = nm; ex.coach = $('ro-coach').value !== 'TBD' ? $('ro-coach').value : ex.coach; ex.store = $('ro-store').value || ex.store; } else DB.roster.push({ ntid: n, name: nm, coach: $('ro-coach').value || 'TBD', store: $('ro-store').value || '' });
   dbSave('roster', null, (ex ? 'Updated ' : 'Added ') + n + ' ' + nm); render();
 }
 function saveAlias() { var a = up($('al-from').value), b = up($('al-to').value); if (!a || !b) return; DB.aliases[a] = b; dbSave('aliases', null, 'RTBDI ' + a + ' linked to ' + b); render(); }
