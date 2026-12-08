@@ -764,9 +764,9 @@ function buildPeriod(ws) {
     var day = DB.sr[dt] || {};
     for (var u in day) { var x = day[u], r2 = rep(u, x.name); r2.days.push({ date: dt, hours: +x.hours || 0, accSales: +x.accSales || 0, accProfit: +x.accProfit || 0 }); }
   });
-  // Affirm pays monthly: the slip carries the month-to-date apps (1st of the month through this week), plus any app in this week from the month before
-  var affEnd = we > today ? today : we, affMo = affEnd.slice(0, 7);
-  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && (a.date >= affMo + '-01' || a.date >= ws)) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, otherMonth: a.date.slice(0, 7) !== affMo, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
+  // Affirm pays monthly. An app belongs to the month its pay week ends in (11/30–12/6 counts toward December); the slip carries that month to date
+  var affMo = we.slice(0, 7);
+  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && addDays(weekStart(a.date), 6).slice(0, 7) === affMo) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
   for (var o in DB.mimacts) {
     // only MiMs that are Active with a BAN ActDate in this pay week show on the slip
     var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
