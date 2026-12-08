@@ -867,6 +867,7 @@ function runUpload(type) {
   });
 }
 
+var REP_VIEW_CLOSED = true;   // rep pay slips hidden while under construction; HR/Admin and coaches unaffected
 // ---------- app state ----------
 var UI = { tab: 'overview', week: null, viewRep: null, slipTab: 'pay', open: true, inv: {}, cbFilter: 'all', rosterFilter: 'All', logFilter: 'All', coachFilter: 'all', q: '' };
 var NAV_ADMIN = [['overview', 'Payouts'], ['upload', 'Upload reports'], ['cbs', 'Chargebacks'], ['mim', 'MiM & retention'], ['mimmatch', 'Match MiM'], ['roster', 'Roster'], ['log', 'Login log'], ['rates', 'Rates & settings'], ['structure', 'Structure']];
@@ -930,6 +931,7 @@ function render() {
   }
   $('nav').innerHTML = h; updateSyncBadge();
   var main = $('main'); main.innerHTML = '';
+  if (role === 'rep' && REP_VIEW_CLOSED) { main.innerHTML = '<div class="card" style="max-width:560px;margin:48px auto;text-align:center;padding:40px 28px"><div style="font-size:44px">🚧</div><h2 style="margin:12px 0 8px">Under construction</h2><p class="mut">Your earnings view is being finished and will be back soon. Check back later.</p></div>'; return; }
   if (role === 'rep') return renderSlip(curRep, true);
   if (UI.viewRep) return renderSlip(UI.viewRep, false);
   ({ overview: renderOverview, upload: renderUpload, cbs: renderCbs, mim: renderMim, mimmatch: renderMimMatch, roster: renderRoster, log: renderLog, rates: renderRates, structure: renderStructure })[UI.tab]();
