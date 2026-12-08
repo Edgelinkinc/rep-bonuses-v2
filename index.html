@@ -834,13 +834,13 @@ var UPLOADS = {
     });
     dbSave('mimacts'); noteUpload('mimact', file, n + ' orders'); return n + ' MiM orders loaded';
   } },
-  mimdeact: { name: 'MiM deactivation report', hint: 'Each deact is matched to its MiM order by the last 4 of the BAN and charged back at the rate that was paid. Unmatched ones are flagged.', parse: function (wb, file) {
+  mimdeact: { name: 'MiM deactivation report', needsDate: true, weekPick: true, dateLabel: 'Charge to pay week', hint: 'Each deact is matched to its MiM order by the last 4 of the BAN and charged back at the rate that was paid. Unmatched ones are flagged. New deacts in this file are charged on the pay week you pick; deacts already loaded keep their week.', parse: function (wb, file, day) {
     var rows = sheetRows(wb, 'Employee Name'), n = 0;
     rows.forEach(function (r) {
       if (String(r['Authorized Retailer']).trim() !== 'Edgelink Inc') return;
       var l4 = String(r['Last 4 digits BAN']).slice(-4), ba = parseDate(r['BAN ActDate']), cd = parseDate(r['Cancellation date']);
       var k = l4 + '|' + ba + '|' + cd; var prev = DB.mimdeacts[k] || {};
-      DB.mimdeacts[k] = { cancel: cd, banact: ba, last4: l4, rep: r['Employee Name & ID'], store: r.Store, lines: Math.abs(num(r.Activations)), assignTo: prev.assignTo, loaded: prev.loaded || todayIso(), chargeOn: prev.chargeOn }; n++;
+      DB.mimdeacts[k] = { cancel: cd, banact: ba, last4: l4, rep: r['Employee Name & ID'], store: r.Store, lines: Math.abs(num(r.Activations)), assignTo: prev.assignTo, loaded: prev.loaded || todayIso(), chargeOn: prev.loaded ? prev.chargeOn : (day || prev.chargeOn) }; n++;
     });
     dbSave('mimdeacts'); noteUpload('mimdeact', file, n + ' deacts'); return n + ' MiM deacts loaded';
   } },
@@ -1005,7 +1005,7 @@ function renderUpload() {
   for (var k in UPLOADS) {
     var u = UPLOADS[k], last = DB.uploads[k];
     h += '<div class="card up"><h3>' + esc(u.name) + '</h3><p class="mut">' + esc(u.hint) + '</p>' +
-      '<input type="file" id="up-' + k + '" accept=".csv,.xls,.xlsx">' + (u.needsDate ? '<label class="mut">' + esc(u.dateLabel || 'Day it covers') + ' <input type="date" id="upd-' + k + '" value="' + (k === 'sr' ? addDays(todayIso(), -1) : todayIso()) + '"></label>' : '') +
+      '<input type="file" id="up-' + k + '" accept=".csv,.xls,.xlsx">' + (u.weekPick ? '<label class="mut">' + esc(u.dateLabel) + ' <select id="upd-' + k + '">' + [0, 1, 2, 3, 4].map(function (i) { var w = addDays(weekStart(todayIso()), -7 * i); return '<option value="' + w + '">' + weekLabel(w, addDays(w, 6)) + (i === 0 ? ' (this week)' : i === 1 ? ' (last week)' : '') + '</option>'; }).join('') + '</select></label>' : u.needsDate ? '<label class="mut">' + esc(u.dateLabel || 'Day it covers') + ' <input type="date" id="upd-' + k + '" value="' + (k === 'sr' ? addDays(todayIso(), -1) : todayIso()) + '"></label>' : '') +
       '<button class="btn" onclick="runUpload(\'' + k + '\')">Load</button>' +
       '<div class="mut sm">' + (last ? 'Last loaded ' + new Date(last.at).toLocaleString() + ' · ' + esc(last.file) + ' · ' + esc(last.covers) + ' · ' + esc(last.by) : 'Nothing loaded yet') + '</div></div>';
   }
