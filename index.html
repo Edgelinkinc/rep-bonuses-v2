@@ -722,10 +722,9 @@ function buildPeriod(ws) {
   });
   for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date >= ws && a.date <= we) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
   for (var o in DB.mimacts) {
-    var m = DB.mimacts[o], md = mimDay(m); if (md < ws || md > we || mimUnmatched(o, m)) continue;
-    var rr = rep(mimNtid(o, m));
-    if (m.status === 'Active') { var rt = mimRateOn(md); rr.mim.push({ date: md, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus }); }
-    else rr.mimPending.push({ order: o });
+    // only MiMs that are Active with a BAN ActDate in this pay week show on the slip
+    var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
+    var rt = mimRateOn(md); rep(mimNtid(o, m)).mim.push({ date: md, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus });
   }
   mimDeactMatches().forEach(function (x) { if (x.match && x.cancel >= ws && x.cancel <= we) rep(x.match.ntid).chargebacks.push({ amount: x.amount, what: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, date: x.cancel }); });
   DB.cbs.forEach(function (c) { if (c.date >= ws && c.date <= we && c.ntid) rep(c.ntid).chargebacks.push({ amount: +c.amount, what: c.reason || 'Chargeback', date: c.date, id: c.id }); });
