@@ -654,6 +654,8 @@ function bucket(m) { return m >= 58 ? '$65/$60' : m >= 48 ? '$55/$50' : m >= 38 
 function classify(l, PM) {
   var pd = up(l.pd), at = l.at, hasDev = !!(l.dev && String(l.dev).trim()), p = PM[up(l.pc)], rule = p ? p.rule : '';
   var mrc = p ? +p.mrc : +l.mrc;
+  // PROMO10 on the receipt: $1 through Arcade and nothing else (no react, upgrade or line pay)
+  if (up(l.pc) === 'PROMO10' || rule === 'PROMO10' || up(l.promo).replace(/ /g, '').indexOf('PROMO10') >= 0) return 'PROMO10';
   if (pd.indexOf('HOME INTERNET') >= 0 || rule === 'HINT') {
     if (at === 'New Activation' && l.src === 'Inventory' && hasDev) return 'HINT';
     if (pd.indexOf('HOME INTERNET UNLTD PROMO') >= 0) return 'HINT REACT';
@@ -662,7 +664,6 @@ function classify(l, PM) {
   if (at === 'Reactivation' && (pd.indexOf('TABLET') >= 0 || rule === 'TABLET')) return 'TABLET';
   if (at === 'Reactivation') return 'REACT';
   if (at === 'Upgrade') { if (!hasDev) return 'SWAP'; return l.prot ? 'UPG PROT' : 'UPG NOPROT'; }
-  if (up(l.pc) === 'PROMO10' || rule === 'PROMO10') return 'PROMO10';   // $1, paid through Arcade
   var pc = (String(l.pc || '') + ' ' + String(l.promo || '')).toUpperCase().replace(/ /g, '');
   if (pc.indexOf('AAL10') >= 0 || pc.indexOf('10AAL') >= 0 || up(l.pc) === 'MAU55L4' || pd === '$10 AAL') return 'FREELINE';
   if (rule === 'TABLET' || (pd.indexOf('TABLET') >= 0 && !rule)) return 'TABLET';
