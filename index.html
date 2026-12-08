@@ -1027,6 +1027,8 @@ function renderOverview() {
   var coaches = {}; P.rows.forEach(function (x) { coaches[x.r.coach] = 1; });
   var h = head(role === 'coach' ? 'My team' : 'Payouts', P.data.period.label + ' · Every number is calculated from the loaded reports and the rate tables. Click a rep to open their slip.',
     weekPicker() + (role === 'admin' ? ' <button class="btn" onclick="exportPayroll()">Export payroll (Excel)</button>' : ''));
+  var NR = role === 'admin' ? newReps() : [];
+  if (NR.length) h += '<div class="card" style="border-color:#F0B37E;background:#FFF7ED"><b style="color:#9A3412">⚑ ' + plural(NR.length, 'new rep') + ' in RTBDI ' + (NR.length === 1 ? 'isn\'t' : 'aren\'t') + ' on the roster</b> · ' + esc(NR.slice(0, 6).map(function (r) { return (r.name || r.ntid) + ' (' + r.ntid + ')'; }).join(', ')) + (NR.length > 6 ? '…' : '') + '. They can\'t sign in and have no coach or store. <button class="btn sm" onclick="UI.tab=\'roster\';render()">Review on Roster</button></div>';
   h += '<div class="kpis">' + card('Reps', rows.length) + card('EdgeLink weekly', money(t.w), 'paid weekly') + card('Arcade', money(t.a), 'paid upfront by Arcade') + card('MiM weekly', money(t.mim)) + card('Retention held back', money(t.ret), 'under ' + Math.round(RATES['RETENTION MIN'] * 100) + '%', t.ret ? 'color:#9A3412' : '') + card('Chargebacks', money(t.cb), '', t.cb ? 'color:#9A3412' : '') + card('Affirm (monthly)', money(t.m)) + '</div>';
   h += '<div class="bar"><input placeholder="Search rep, NTID or store" value="' + esc(UI.q) + '" oninput="UI.q=this.value;clearTimeout(window._qt);window._qt=setTimeout(render,250)">' + (role === 'admin' ? ' <select onchange="UI.coachFilter=this.value;render()"><option value="all">All coaches</option>' + Object.keys(coaches).sort().map(function (c) { return '<option' + (c === UI.coachFilter ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' : '') + '</div>';
   h += '<datalist id="storelist">' + Object.keys(storeSet()).sort().map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>';
@@ -1039,8 +1041,8 @@ function renderOverview() {
   html(h);
 }
 function exportPayroll() {
-  var P = payRows(), aoa = [['Pay week', P.data.period.label], [], ['NTID', 'Name', 'Coach', 'Store', 'Status', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive']];
-  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), x.r.status, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2)]); });
+  var P = payRows(), aoa = [['Pay week', P.data.period.label], [], ['NTID', 'Name', 'Coach', 'Store', 'State', 'Status', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive']];
+  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2)]); });
   var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); ws['!cols'] = aoa[2].map(function () { return { wch: 16 }; });
   XLSX.utils.book_append_sheet(wb, ws, 'Payouts');
   var lines = [['NTID', 'Date', 'Invoice', 'Mobile', 'Type', 'Plan code', 'Plan', 'MRC', 'Category', 'Pay', 'Paid by']];
@@ -1140,22 +1142,44 @@ function renderRoster() {
   function cnt(k) { return rows.filter(function (x) { return k === 'All' || x.s.status === k; }).length; }
   var h = head('Rep roster & status', 'Change a rep\'s coach or home store from the drop-downs in the table; it saves as soon as you pick. Add a new coach or store above and it shows up in every drop-down. Mark a rep <b>Inactive</b> (leave, transfer, not on the schedule) or <b>Terminated</b> with an effective date. Sales through that date still pay on the final payout; anything sold after it is not paid and gets flagged. Inactive reps can\'t sign in; terminated reps can see their final pay until the final payout.', '<button class="btn ghost" onclick="exportRoster()">Export</button>');
   h += '<div class="kpis">' + ['All', 'Active', 'Inactive', 'Terminated'].map(function (k) { return '<button class="kpi pick' + (f === k ? ' on' : '') + '" onclick="UI.rosterFilter=\'' + k + '\';render()"><div class="kl">' + k + '</div><div class="kv">' + cnt(k) + '</div></button>'; }).join('') + '</div>';
+  var NR = role === 'admin' ? newReps() : [];
+  if (NR.length) {
+    h += '<div class="card" style="border-color:#F0B37E;background:#FFF7ED"><h3 style="color:#9A3412">⚑ New reps in RTBDI · ' + NR.length + '</h3><p class="mut sm">These IDs have sales or hours in RTBDI but aren\'t on the roster. Pick a coach and add them, link them to an existing rep\'s NTID below if it\'s a second RTBDI ID, or mark them Not a rep (managers, HQ logins).</p><div class="tw"><table class="tbl"><tr><th>NTID</th><th>First name in RTBDI</th><th>Store</th><th>State</th><th>First seen</th><th>Last seen</th><th>Coach</th><th></th></tr>';
+    NR.forEach(function (r) { h += '<tr class="fl"><td><b>' + esc(r.ntid) + '</b></td><td>' + esc(r.name || '—') + '</td><td>' + esc(niceStore(r.store)) + '</td><td>' + esc(stateOf(r.store)) + '</td><td>' + dayLabel(r.first) + '</td><td>' + dayLabel(r.last) + '</td><td><select id="nr-' + esc(r.ntid) + '" class="ed" style="min-width:150px">' + coachOpts('TBD') + '</select></td><td class="nw"><button class="btn sm" onclick="addNewRep(\'' + esc(r.ntid) + '\')">Add to roster</button> <button class="btn ghost sm" onclick="ignoreRep(\'' + esc(r.ntid) + '\')">Not a rep</button></td></tr>'; });
+    h += '</table></div></div>';
+  }
   h += '<div class="card"><h3>Add or update a rep</h3><div class="bar"><input id="ro-ntid" placeholder="NTID"><input id="ro-name" placeholder="First and last name" style="flex:2"><select id="ro-coach">' + coachOpts('TBD') + '</select><select id="ro-store">' + storeOpts('') + '</select><button class="btn" onclick="saveRosterRep()">Save</button></div>' +
     '<div class="bar"><input id="new-coach" placeholder="New coach name"><button class="btn ghost" onclick="addRosterList(\'coach\')">Add coach</button><input id="new-store" placeholder="New store (e.g. RI-BROAD ST)"><button class="btn ghost" onclick="addRosterList(\'store\')">Add store</button></div>' +
     '<datalist id="coachlist">' + Object.keys(coachSet()).map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>' +
     '<div class="bar"><input id="al-from" placeholder="RTBDI user ID (e.g. GBN99420)"><input id="al-to" placeholder="sells for NTID (e.g. XBD67143)"><button class="btn ghost" onclick="saveAlias()">Link RTBDI ID</button><span class="mut sm">' + Object.keys(DB.aliases).map(function (k) { return esc(k) + ' → ' + esc(DB.aliases[k]); }).join(' · ') + '</span></div></div>';
   h += '<div class="bar"><input placeholder="Search" value="' + esc(UI.q) + '" oninput="UI.q=this.value;clearTimeout(window._qt);window._qt=setTimeout(render,250)"></div>';
   var q = UI.q.toUpperCase();
-  h += '<div class="card"><div class="tw"><table class="tbl"><tr><th>Rep</th><th>NTID</th><th>Coach</th><th>Home store</th><th>Status</th><th>Effective</th><th>Note</th><th>Change status</th></tr>';
+  h += '<div class="card"><div class="tw"><table class="tbl"><tr><th>Rep</th><th>NTID</th><th>Coach</th><th>Home store</th><th>State</th><th>Status</th><th>Effective</th><th>Note</th><th>Change status</th></tr>';
   rows.filter(function (x) { return (f === 'All' || x.s.status === f) && (!q || (x.r.name + ' ' + x.r.ntid + ' ' + x.r.store + ' ' + x.r.coach).toUpperCase().indexOf(q) >= 0); })
     .sort(function (a, b) { var o = { Terminated: 0, Inactive: 1, Active: 2 }; return (o[a.s.status] - o[b.s.status]) || (a.r.name < b.r.name ? -1 : 1); })
     .forEach(function (x) {
       var n = up(x.r.ntid), chip = x.s.status === 'Terminated' ? 'chip dark' : x.s.status === 'Inactive' ? 'chip grey' : 'chip green';
-      h += '<tr><td><b>' + esc(x.r.name) + '</b></td><td>' + esc(n) + '</td><td>' + (role === 'admin' ? '<select class="ed" onchange="setRosterField(\'' + n + '\',\'coach\',this.value)" style="min-width:150px">' + coachOpts(x.r.coach) + '</select>' : esc(x.r.coach)) + '</td><td>' + (role === 'admin' ? '<select class="ed" onchange="setRosterField(\'' + n + '\',\'store\',this.value)" style="min-width:200px">' + storeOpts(x.r.store) + '</select>' : esc(niceStore(x.r.store))) + '</td><td><span class="' + chip + '">' + esc(x.s.status) + '</span></td><td>' + (x.s.date ? dayLabel(x.s.date) : '—') + '</td><td class="mut sm">' + esc(x.s.note || '') + (x.s.by ? ' · ' + esc(x.s.by) : '') + '</td><td class="nw">' +
+      h += '<tr><td><b>' + esc(x.r.name) + '</b></td><td>' + esc(n) + '</td><td>' + (role === 'admin' ? '<select class="ed" onchange="setRosterField(\'' + n + '\',\'coach\',this.value)" style="min-width:150px">' + coachOpts(x.r.coach) + '</select>' : esc(x.r.coach)) + '</td><td>' + (role === 'admin' ? '<select class="ed" onchange="setRosterField(\'' + n + '\',\'store\',this.value)" style="min-width:200px">' + storeOpts(x.r.store) + '</select>' : esc(niceStore(x.r.store))) + '</td><td>' + esc(stateOf(x.r.store)) + '</td><td><span class="' + chip + '">' + esc(x.s.status) + '</span></td><td>' + (x.s.date ? dayLabel(x.s.date) : '—') + '</td><td class="mut sm">' + esc(x.s.note || '') + (x.s.by ? ' · ' + esc(x.s.by) : '') + '</td><td class="nw">' +
         (role !== 'admin' ? '' : x.s.status === 'Active' ? '<button class="btn ghost sm" onclick="setStatus(\'' + n + '\',\'Inactive\')">Mark inactive</button> <button class="btn warnb sm" onclick="setStatus(\'' + n + '\',\'Terminated\')">Terminate</button>' : '<button class="btn ghost sm" onclick="setStatus(\'' + n + '\',\'Active\')">Reactivate</button>') + '</td></tr>';
     });
   html(h + '</table></div></div>');
 }
+// IDs selling or clocking hours in RTBDI that aren't on the roster (or linked to a rostered NTID, or marked Not a rep)
+function newReps() {
+  var RM = rosterMap(), ign = DB.settings.ignoreReps || {}, f = {};
+  function see(id, d, name, store) { id = up(id); if (!id) return; var n = aliasOf(id); if (RM[n] || RM[id] || ign[id]) return; var x = f[id] || (f[id] = { ntid: id, name: '', store: '', first: d, last: d }); if (d < x.first) x.first = d; if (d >= x.last) { x.last = d; if (store) x.store = store; } if (name) x.name = name; if (store && !x.store) x.store = store; }
+  for (var d in DB.acts) (DB.acts[d] || []).forEach(function (l) { see(l.u, d, '', l.store); });
+  for (var d2 in DB.sr) { var day = DB.sr[d2]; for (var id in day) if (day[id].hours || day[id].accSales) see(id, d2, day[id].name, ''); }
+  return Object.keys(f).map(function (k) { var x = f[k]; x.name = x.name ? x.name.split(/\s+/).map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); }).join(' ') : ''; return x; }).sort(function (a, b) { return a.last < b.last ? 1 : -1; });
+}
+function addNewRep(id) {
+  var x = newReps().filter(function (r) { return r.ntid === id; })[0]; if (!x) return;
+  var nm = prompt('First and last name for ' + id + ' (reps sign in with it; RTBDI only gives the first name):', x.name ? x.name + ' ' : ''); if (!nm || !nm.trim()) return; x.name = nm.replace(/\s+/g, ' ').trim();
+  DB.roster.push({ ntid: id, name: x.name, coach: $('nr-' + id).value || 'TBD', store: String(x.store || '').toUpperCase() });
+  dbSave('roster', null, 'Added new rep ' + id + ' ' + x.name + ' from RTBDI'); toast(x.name + ' added to the roster.'); render();
+}
+function ignoreRep(id) { DB.settings.ignoreReps = DB.settings.ignoreReps || {}; DB.settings.ignoreReps[id] = { by: whoAmI(), at: nowIso() }; dbSave('settings', null, id + ' marked Not a rep'); render(); }
+function stateOf(store) { var m = /^([A-Z]{2})-/.exec(String(store || '').trim().toUpperCase()); return m ? m[1] : ''; }
 function storeSet() { var s = {}; (DB.settings.storeList || []).forEach(function (x) { s[x] = 1; }); DB.roster.forEach(function (r) { String(r.store || '').split(', ').forEach(function (x) { if (x) s[x] = 1; }); }); return s; }
 function coachOpts(cur) { var l = Object.keys(coachSet()).sort(); return '<option value="TBD"' + (!cur || cur === 'TBD' ? ' selected' : '') + '>TBD</option>' + l.map(function (c) { return '<option' + (c === cur ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join(''); }
 function storeOpts(cur) { var l = Object.keys(storeSet()).sort(); if (cur && l.indexOf(cur) < 0) l.unshift(cur); return '<option value=""' + (!cur ? ' selected' : '') + '>— No store —</option>' + l.map(function (c) { return '<option value="' + esc(c) + '"' + (c === cur ? ' selected' : '') + '>' + esc(niceStore(c)) + '</option>'; }).join(''); }
@@ -1186,7 +1210,7 @@ function saveRosterRep() {
   dbSave('roster', null, (ex ? 'Updated ' : 'Added ') + n + ' ' + nm); render();
 }
 function saveAlias() { var a = up($('al-from').value), b = up($('al-to').value); if (!a || !b) return; DB.aliases[a] = b; dbSave('aliases', null, 'RTBDI ' + a + ' linked to ' + b); render(); }
-function exportRoster() { var aoa = [['NTID', 'Name', 'Coach', 'Home store', 'Status', 'Effective', 'Note']]; DB.roster.forEach(function (r) { var s = DB.status[up(r.ntid)] || {}; aoa.push([r.ntid, r.name, r.coach, r.store, s.status || 'Active', s.date || '', s.note || '']); }); var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Roster'); XLSX.writeFile(wb, 'EdgeLink_Rep_Roster.xlsx'); }
+function exportRoster() { var aoa = [['NTID', 'Name', 'Coach', 'Home store', 'State', 'Status', 'Effective', 'Note']]; DB.roster.forEach(function (r) { var s = DB.status[up(r.ntid)] || {}; aoa.push([r.ntid, r.name, r.coach, r.store, stateOf(r.store), s.status || 'Active', s.date || '', s.note || '']); }); var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Roster'); XLSX.writeFile(wb, 'EdgeLink_Rep_Roster.xlsx'); }
 
 var LOG_CACHE = null;
 function renderLog() {
