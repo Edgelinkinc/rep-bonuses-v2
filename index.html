@@ -324,8 +324,10 @@ function computeRep(rep) {
   rep.lines.forEach(function (l) { if (/^(NL |BYOD )/.test(l.cat) || l.cat === 'FREELINE') out.mrcPay += RATES[l.cat] || 0; });
   out.retCut = (rep.retention != null && rep.retention < RATES['RETENTION MIN']) ? Math.round(out.mrcPay * RATES['RETENTION CUT'] * 100) / 100 : 0;
   out.weekly = out.weeklyAct + out.accPay - out.chargebacks - out.retCut;
-  out.affirm = rep.affirm.map(function (a) { var hi = a.acc >= RATES['AFFIRM MIN']; return { inv: a.inv, date: dayLabel(a.date), invAmt: money(a.invAmt), financed: money(a.financed), acc: money(a.acc), rule: hi ? '$150+ in accessories ✓' : 'Under $150 in accessories', ruleStyle: hi ? 'color: #1B5E33' : 'color: #7A4A00', pay: money(hi ? RATES['AFFIRM HI'] : RATES['AFFIRM LO']), hi: hi }; });
-  out.monthly = rep.affirm.reduce(function (a, x) { return a + (x.acc >= RATES['AFFIRM MIN'] ? RATES['AFFIRM HI'] : RATES['AFFIRM LO']); }, 0);
+  var MON = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  out.affirm = rep.affirm.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (a) { var hi = a.acc >= RATES['AFFIRM MIN']; return { inv: a.inv, date: dayLabel(a.date), invAmt: money(a.invAmt), financed: money(a.financed), acc: money(a.acc), rule: (hi ? '$150+ in accessories ✓' : 'Under $150 in accessories') + (a.otherMonth ? ' · ' + MON[+a.date.slice(5, 7) - 1] + ' app, paid with ' + MON[+a.date.slice(5, 7) - 1] : ''), ruleStyle: hi ? 'color: #1B5E33' : 'color: #7A4A00', pay: money(hi ? RATES['AFFIRM HI'] : RATES['AFFIRM LO']), hi: hi }; });
+  out.affMonthCount = rep.affirm.filter(function (x) { return !x.otherMonth; }).length;
+  out.monthly = rep.affirm.reduce(function (a, x) { if (x.otherMonth) return a; return a + (x.acc >= RATES['AFFIRM MIN'] ? RATES['AFFIRM HI'] : RATES['AFFIRM LO']); }, 0);
   out.hourly = out.hours > 0 ? (out.weekly + out.arcade) / out.hours : 0;
   var nt = nextTier(out.accSales);
   out.next = nt ? { pct: Math.round(nt[1] * 100), togo: nt[0] - out.accSales, gain: out.accProfit * (nt[1] - out.tierPct), bar: Math.min(100, Math.round(out.accSales / nt[0] * 100)) } : null;
@@ -431,13 +433,13 @@ function slipVals(data, ntid) {
     hrNote: pending ? 'Through ' + dayLabel(fin) + ' · updates once today’s hours post in the Employee Stack Rank' : 'Through ' + dayLabel(fin),
     rep: rep, name: rep.name, ntid: rep.ntid,
     where: [mk, niceStore(rep.store), 'Coach: ' + rep.coach].filter(Boolean).join(' · '),
-    monthName: ['January','February','March','April','May','June','July','August','September','October','November','December'][+data.period.end.slice(5,7) - 1],
+    monthName: ['January','February','March','April','May','June','July','August','September','October','November','December'][+(data.period.affMonth || data.period.end).slice(5,7) - 1],
     period: data.period.label, daysLoaded: plural(Math.round((new Date(data.period.end) - new Date(data.period.start)) / 864e5) + 1, 'day') + ' loaded',
     hourly: money(c.hourly), weekly: money(c.weekly), arcade: money(c.arcade), monthly: money(c.monthly), hours: c.hours.toFixed(2),
     hoursByDay: rep.days.map(function (d) { return dayLabel(d.date).split(' ')[0] + ' ' + d.hours.toFixed(2); }).join(' · '),
     weeklySub: money(c.weeklyAct - c.mimWeekly) + ' activations + ' + (c.mimWeekly ? money(c.mimWeekly) + ' MiM + ' : '') + '' + money(c.accPay) + ' accessories' + (c.retCut ? ' − ' + money(c.retCut) + ' retention' : '') + (c.chargebacks ? ' − ' + money(c.chargebacks) + ' chargebacks' : ''),
-    monthlySub: rep.affirm.length ? plural(rep.affirm.length, 'Affirm app') + ' · paid with month-end' : 'No Affirm apps yet',
-    affirmCount: rep.affirm.length, affirmLine: rep.affirm.length + ' · ' + money(c.monthly),
+    monthlySub: c.affMonthCount ? plural(c.affMonthCount, 'Affirm app') + ' · paid with month-end' : 'No Affirm apps yet',
+    affirmCount: c.affMonthCount, affirmLine: c.affMonthCount + ' · ' + money(c.monthly),
     hasAffirm: rep.affirm.length > 0, affirm: c.affirm,
     chargebackText: c.chargebacks ? money(-c.chargebacks) : 'None', chargebackStyle: c.chargebacks ? 'color: #9A3412' : 'color: #1B6B3A',
     lines: c.lines.slice().sort(function (a, b) { return a.inv === b.inv ? (a.rank - b.rank || (a.mob < b.mob ? -1 : 1)) : (a.inv < b.inv ? -1 : 1); }).map(function (l) {
@@ -762,7 +764,9 @@ function buildPeriod(ws) {
     var day = DB.sr[dt] || {};
     for (var u in day) { var x = day[u], r2 = rep(u, x.name); r2.days.push({ date: dt, hours: +x.hours || 0, accSales: +x.accSales || 0, accProfit: +x.accProfit || 0 }); }
   });
-  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date >= ws && a.date <= we) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
+  // Affirm pays monthly: the slip carries the month-to-date apps (1st of the month through this week), plus any app in this week from the month before
+  var affEnd = we > today ? today : we, affMo = affEnd.slice(0, 7);
+  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && (a.date >= affMo + '-01' || a.date >= ws)) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, otherMonth: a.date.slice(0, 7) !== affMo, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
   for (var o in DB.mimacts) {
     // only MiMs that are Active with a BAN ActDate in this pay week show on the slip
     var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
@@ -785,7 +789,7 @@ function buildPeriod(ws) {
   list.sort(function (a, b) { return a.name < b.name ? -1 : 1; });
   var last = ''; dates.forEach(function (dt) { if ((DB.acts[dt] && DB.acts[dt].length) || DB.sr[dt]) last = dt; });
   var end = last || (we > today ? today : ws);
-  return { period: { start: ws, end: end, label: weekLabel(ws, end) + (we >= today ? ' (so far)' : ''), finalThrough: fin || addDays(ws, -1) }, reps: list };
+  return { period: { start: ws, end: end, affMonth: affMo, label: weekLabel(ws, end) + (we >= today ? ' (so far)' : ''), finalThrough: fin || addDays(ws, -1) }, reps: list };
 }
 
 // MiM deact → original order by last 4 of BAN (+ BAN activation date when more than one order shares the last 4)
