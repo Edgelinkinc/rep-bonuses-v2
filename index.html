@@ -726,7 +726,7 @@ function buildPeriod(ws) {
     var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
     var rt = mimRateOn(md); rep(mimNtid(o, m)).mim.push({ date: md, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus });
   }
-  mimDeactMatches().forEach(function (x) { if (x.match && x.cancel >= ws && x.cancel <= we) rep(x.match.ntid).chargebacks.push({ amount: x.amount, what: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, date: x.cancel }); });
+  mimDeactMatches().forEach(function (x) { if (x.match && x.chargeOn >= ws && x.chargeOn <= we) rep(x.match.ntid).chargebacks.push({ amount: x.amount, what: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4 + ' · canceled ' + dayLabel(x.cancel), date: x.chargeOn }); });
   DB.cbs.forEach(function (c) { if (c.date >= ws && c.date <= we && c.ntid) rep(c.ntid).chargebacks.push({ amount: +c.amount, what: c.reason || 'Chargeback', date: c.date, id: c.id }); });
   // final-through: a day counts for the hourly incentive once its Stack Rank was loaded after that day ended
   var fin = '';
@@ -753,7 +753,7 @@ function mimDeactMatches() {
     var x = DB.mimdeacts[k], cands = [];
     for (var o in DB.mimacts) { var m = DB.mimacts[o]; if (m.last4 === x.last4 && m.status === 'Active') cands.push({ order: o, m: m }); }
     if (cands.length > 1) cands = cands.filter(function (c) { return c.m.banact === x.banact; });
-    var row = { key: k, cancel: x.cancel, banact: x.banact, last4: x.last4, rep: x.rep, lines: x.lines, match: null, amount: 0, flag: '' };
+    var row = { key: k, chargeOn: x.chargeOn || x.loaded || x.cancel, setByHR: !!x.chargeOn, cancel: x.cancel, banact: x.banact, last4: x.last4, rep: x.rep, lines: x.lines, match: null, amount: 0, flag: '' };
     if (x.assignTo) { row.match = { ntid: x.assignTo, order: 'assigned by HR' }; var r0 = mimRateOn(x.banact); row.amount = x.lines * (+r0.weekly + +r0.arcade); row.result = 'Assigned by HR · charged at ' + r0.name; }
     else if (cands.length === 1) {
       var c = cands[0], rt = mimRateOn(mimDay(c.m));
@@ -840,7 +840,7 @@ var UPLOADS = {
       if (String(r['Authorized Retailer']).trim() !== 'Edgelink Inc') return;
       var l4 = String(r['Last 4 digits BAN']).slice(-4), ba = parseDate(r['BAN ActDate']), cd = parseDate(r['Cancellation date']);
       var k = l4 + '|' + ba + '|' + cd; var prev = DB.mimdeacts[k] || {};
-      DB.mimdeacts[k] = { cancel: cd, banact: ba, last4: l4, rep: r['Employee Name & ID'], store: r.Store, lines: Math.abs(num(r.Activations)), assignTo: prev.assignTo }; n++;
+      DB.mimdeacts[k] = { cancel: cd, banact: ba, last4: l4, rep: r['Employee Name & ID'], store: r.Store, lines: Math.abs(num(r.Activations)), assignTo: prev.assignTo, loaded: prev.loaded || todayIso(), chargeOn: prev.chargeOn }; n++;
     });
     dbSave('mimdeacts'); noteUpload('mimdeact', file, n + ' deacts'); return n + ' MiM deacts loaded';
   } },
@@ -1017,7 +1017,7 @@ function renderUpload() {
 function renderCbs() {
   var P = buildPeriod(UI.week), RM = rosterMap(), list = [];
   DB.cbs.forEach(function (c) { list.push({ src: 'Imported / manual', id: c.id, ntid: c.ntid, name: (RM[c.ntid] || {}).name || c.ntid, date: c.date, amount: +c.amount, reason: c.reason, inv: c.inv || '' }); });
-  mimDeactMatches().forEach(function (x) { if (x.match) list.push({ src: 'MiM deact', ntid: x.match.ntid, name: (RM[x.match.ntid] || {}).name || x.match.ntid, date: x.cancel, amount: x.amount, reason: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, inv: '' }); });
+  mimDeactMatches().forEach(function (x) { if (x.match) list.push({ src: 'MiM deact', ntid: x.match.ntid, name: (RM[x.match.ntid] || {}).name || x.match.ntid, date: x.chargeOn, amount: x.amount, reason: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, inv: '' }); });
   var ws = UI.week, we = addDays(ws, 6);
   if (UI.cbFilter === 'week') list = list.filter(function (c) { return c.date >= ws && c.date <= we; });
   list.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
@@ -1033,7 +1033,7 @@ function renderCbs() {
 }
 function addCb() { var id = aliasOf($('cb-ntid').value), amt = num($('cb-amt').value); if (!id || !amt) { toast('Enter an NTID and an amount.'); return; } DB.cbs.push({ id: 'cb' + Date.now(), ntid: id, date: $('cb-date').value || todayIso(), amount: Math.abs(amt), reason: $('cb-reason').value || 'Chargeback', source: 'manual' }); dbSave('cbs', null, 'Chargeback ' + id + ' ' + money(Math.abs(amt))); render(); }
 function delCb(id) { var c = DB.cbs.filter(function (x) { return x.id === id; })[0]; DB.cbs = DB.cbs.filter(function (x) { return x.id !== id; }); dbSave('cbs', null, 'Removed chargeback ' + (c ? c.ntid + ' ' + money(c.amount) : id)); render(); }
-function exportCbs() { var aoa = [['NTID', 'Date', 'Amount', 'Reason', 'Invoice', 'Mobile', 'Source']]; DB.cbs.forEach(function (c) { aoa.push([c.ntid, c.date, c.amount, c.reason, c.inv || '', c.mobile || '', c.source || '']); }); mimDeactMatches().forEach(function (x) { if (x.match) aoa.push([x.match.ntid, x.cancel, x.amount, 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, '', '', 'MiM deact report']); }); var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Chargebacks'); XLSX.writeFile(wb, 'EdgeLink_Chargebacks_' + todayIso() + '.xlsx'); }
+function exportCbs() { var aoa = [['NTID', 'Date', 'Amount', 'Reason', 'Invoice', 'Mobile', 'Source']]; DB.cbs.forEach(function (c) { aoa.push([c.ntid, c.date, c.amount, c.reason, c.inv || '', c.mobile || '', c.source || '']); }); mimDeactMatches().forEach(function (x) { if (x.match) aoa.push([x.match.ntid, x.chargeOn, x.amount, 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4, '', '', 'MiM deact report']); }); var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Chargebacks'); XLSX.writeFile(wb, 'EdgeLink_Chargebacks_' + todayIso() + '.xlsx'); }
 function cbTemplate() { var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['NTID', 'Date', 'Amount', 'Reason', 'Invoice', 'Mobile']]), 'Import'); XLSX.writeFile(wb, 'Chargeback_Import_Template.xlsx'); }
 
 function renderMim() {
@@ -1046,12 +1046,12 @@ function renderMim() {
   acts.sort(function (a, b) { return mimDay(a.m) < mimDay(b.m) ? 1 : -1; });
   var de = mimDeactMatches(), matched = de.filter(function (x) { return x.match; }).length;
   var P = payRows(), under = P.rows.filter(function (x) { return x.c.retCut > 0; }), held = 0; under.forEach(function (x) { held += x.c.retCut; });
-  var h = head('MiM & retention', 'MiM lines pay the spiff rate in effect on their activation date. Deacts are matched to the MiM order by the last 4 of the BAN (and BAN activation date when needed) and charged back at the rate that was paid. Anything that can\'t be matched is flagged and not charged.', weekPicker());
+  var h = head('MiM & retention', 'MiM lines pay the spiff rate in effect on their activation date. Deacts are matched to the MiM order by the last 4 of the BAN (and BAN activation date when needed) and charged back at the rate that was paid, on the pay slip for the week the deact was loaded unless you set a different charge date. Anything that can\'t be matched is flagged and not charged.', weekPicker());
   h += '<div class="kpis">' + card('MiM orders loaded', acts.length, paid + ' active lines paid') + card('Pending / canceled', pend, 'pays once Active') + card('MiM flagged', flagA, 'no rep matched', flagA ? 'color:#9A3412' : '') + card('Deacts matched', matched, 'charged back') + card('Deacts flagged', de.length - matched, 'not charged · needs review', de.length - matched ? 'color:#9A3412' : '') + card('Under ' + Math.round(RATES['RETENTION MIN'] * 100) + '% retention', under.length, money(held) + ' held back this week', under.length ? 'color:#9A3412' : '') + '</div>';
   h += '<div class="card"><h3>MiM spiff rates by period</h3><p class="mut sm">Edit on Rates &amp; settings.</p><table class="tbl"><tr><th>Spiff</th><th>From</th><th>To</th><th class="r">Weekly / line</th><th class="r">Arcade / line</th><th class="r">$75+ acc. bonus</th></tr>' + DB.mimrates.map(function (r) { return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + (r.start <= '2000-12-31' ? 'Before' : dayLabel(r.start)) + '</td><td>' + (r.end >= '2099-01-01' ? 'Open' : dayLabel(r.end)) + '</td><td class="r">' + money(+r.weekly) + '</td><td class="r">' + money(+r.arcade) + '</td><td class="r">' + (+r.bonus ? money(+r.bonus) : '—') + '</td></tr>'; }).join('') + '</table></div>';
-  h += '<div class="card"><h3>MiM deactivations</h3><div class="tw"><table class="tbl"><tr><th>Canceled</th><th>BAN activated</th><th>BAN</th><th>Rep on deact report</th><th class="r">Lines</th><th>Result</th><th></th></tr>';
-  de.forEach(function (x) { h += '<tr class="' + (x.flag ? 'fl' : '') + '"><td>' + dayLabel(x.cancel) + '</td><td>' + (x.banact ? dayLabel(x.banact) : '') + '</td><td>••' + esc(x.last4) + '</td><td>' + esc(x.rep) + '</td><td class="r">' + x.lines + '</td><td class="' + (x.flag ? 'neg b' : 'ok') + '">' + esc(x.flag ? 'FLAG · ' + x.flag : x.result) + '</td><td>' + (x.flag && role === 'admin' ? '<button class="btn ghost sm" onclick="assignDeact(\'' + x.key + '\')">Assign to rep</button>' : '') + '</td></tr>'; });
-  if (!de.length) h += '<tr><td colspan="7" class="empty">No MiM deacts loaded.</td></tr>';
+  h += '<div class="card"><h3>MiM deactivations</h3><div class="tw"><table class="tbl"><tr><th>Charged on</th><th>Canceled</th><th>BAN activated</th><th>BAN</th><th>Rep on deact report</th><th class="r">Lines</th><th>Result</th><th></th></tr>';
+  de.forEach(function (x) { h += '<tr class="' + (x.flag ? 'fl' : '') + '"><td class="nw">' + (role === 'admin' ? '<input type="date" class="ed" value="' + x.chargeOn + '" onchange="setDeactDate(\'' + x.key + '\',this.value)"><div class="mut sm">' + (x.setByHR ? 'set by HR' : 'pay week it was loaded') + '</div>' : dayLabel(x.chargeOn)) + '</td><td>' + dayLabel(x.cancel) + '</td><td>' + (x.banact ? dayLabel(x.banact) : '') + '</td><td>••' + esc(x.last4) + '</td><td>' + esc(x.rep) + '</td><td class="r">' + x.lines + '</td><td class="' + (x.flag ? 'neg b' : 'ok') + '">' + esc(x.flag ? 'FLAG · ' + x.flag : x.result) + '</td><td>' + (x.flag && role === 'admin' ? '<button class="btn ghost sm" onclick="assignDeact(\'' + x.key + '\')">Assign to rep</button>' : '') + '</td></tr>'; });
+  if (!de.length) h += '<tr><td colspan="8" class="empty">No MiM deacts loaded.</td></tr>';
   h += '</table></div></div><div class="card"><h3>MiM activations</h3><div class="tw"><table class="tbl"><tr><th>BAN ActDate</th><th>Order #</th><th>BAN</th><th>Rep</th><th>Store</th><th>Status</th><th class="r">Lines</th><th>Result</th></tr>';
   acts.slice(0, 400).forEach(function (a) { h += '<tr class="' + (a.st === 'f' ? 'fl' : '') + '"><td>' + dayLabel(mimDay(a.m)) + '</td><td>' + esc(a.o) + '</td><td>••' + esc(a.m.last4) + '</td><td>' + esc(a.m.rep) + (DB.mimassign[a.o] ? '<div class="ok sm">Matched by HR to ' + esc(DB.mimassign[a.o].ntid) + '</div>' : '') + '</td><td>' + esc(String(a.m.store || '').split(' : ')[1] || a.m.store) + '</td><td>' + esc(a.m.status) + '</td><td class="r">' + a.m.lines + '</td><td class="' + (a.st === 'f' ? 'neg b' : a.st === 'p' ? 'warn' : 'ok') + '">' + esc(a.res) + '</td></tr>'; });
   if (!acts.length) h += '<tr><td colspan="8" class="empty">No MiM activation reports loaded.</td></tr>';
@@ -1083,6 +1083,7 @@ function matchMim(o) {
   dbSave('mimassign', null, 'MiM order ' + o + ' matched to ' + id); toast('Order ' + o + ' matched to ' + rosterMap()[id].name + '.'); render();
 }
 function unmatchMim(o) { var was = DB.mimassign[o]; delete DB.mimassign[o]; dbSave('mimassign', null, 'MiM order ' + o + ' match removed' + (was ? ' (was ' + was.ntid + ')' : '')); render(); }
+function setDeactDate(k, v) { if (!v) return; DB.mimdeacts[k].chargeOn = v; dbSave('mimdeacts', null, 'MiM deact ' + k + ' charge date set to ' + v); render(); }
 function assignDeact(k) { var id = aliasOf(prompt('NTID of the rep to charge for this deact:') || ''); if (!id) return; DB.mimdeacts[k].assignTo = id; dbSave('mimdeacts', null, 'MiM deact ' + k + ' assigned to ' + id); render(); }
 function renderRoster() {
   var f = UI.rosterFilter, rows = DB.roster.map(function (r) { var s = DB.status[up(r.ntid)] || { status: 'Active' }; return { r: r, s: s }; });
