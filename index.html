@@ -318,12 +318,16 @@ function computeRep(rep) {
   rep.days.forEach(function (d) { out.accSales += d.accSales; out.accProfit += d.accProfit; out.hours += d.hours; });
   var t = tierFor(out.accSales); out.tierPct = out.accSales > 0 ? t[1] : 0;
   out.accPay = Math.round(out.accProfit * out.tierPct * 100) / 100;
-  out.chargebacks = rep.chargebacks.reduce(function (a, c) { return a + c.amount; }, 0);
+  out.cbCarryIn = rep.cbCarryIn || 0;
+  out.cbDue = Math.round((rep.chargebacks.reduce(function (a, c) { return a + c.amount; }, 0) + out.cbCarryIn) * 100) / 100;
   // Retention: under 59% (95-day) takes half of the MRC-based line pay (new lines, BYOD, free line)
   out.retention = rep.retention; out.mrcPay = 0;
   rep.lines.forEach(function (l) { if (/^(NL |BYOD )/.test(l.cat) || l.cat === 'FREELINE') out.mrcPay += RATES[l.cat] || 0; });
   out.retCut = (rep.retention != null && rep.retention < RATES['RETENTION MIN']) ? Math.round(out.mrcPay * RATES['RETENTION CUT'] * 100) / 100 : 0;
-  out.weekly = out.weeklyAct + out.accPay - out.chargebacks - out.retCut;
+  var gross = Math.round((out.weeklyAct + out.accPay - out.retCut) * 100) / 100;
+  out.chargebacks = Math.min(out.cbDue, Math.max(0, gross));   // a chargeback takes the weekly bonus down to $0, never below
+  out.cbCarryOut = Math.round((out.cbDue - out.chargebacks) * 100) / 100;
+  out.weekly = gross - out.chargebacks;
   var MON = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   out.affirm = rep.affirm.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (a) { var hi = a.acc >= RATES['AFFIRM MIN']; return { inv: a.inv, date: dayLabel(a.date), invAmt: money(a.invAmt), financed: money(a.financed), acc: money(a.acc), rule: (hi ? '$150+ in accessories ✓' : 'Under $150 in accessories') + (a.otherMonth ? ' · ' + MON[+a.date.slice(5, 7) - 1] + ' app, paid with ' + MON[+a.date.slice(5, 7) - 1] : ''), ruleStyle: hi ? 'color: #1B5E33' : 'color: #7A4A00', pay: money(hi ? RATES['AFFIRM HI'] : RATES['AFFIRM LO']), hi: hi }; });
   out.affMonthCount = rep.affirm.filter(function (x) { return !x.otherMonth; }).length;
@@ -406,8 +410,12 @@ function payCats(rep, c) {
     rows: rep.days.filter(function (d) { return d.accSales || d.accProfit; }).map(function (d) { return { date: dayLabel(d.date), inv: '', tag: '', plan: 'Accessories', dev: money(d.accSales) + ' sold · ' + money(d.accProfit) + ' profit', pay: money(Math.round(d.accProfit * c.tierPct * 100) / 100) }; }),
     note: 'Paid at the tier your week\'s total accessory sales reach.' });
   if (c.retCut) out.push({ key: 'cat:RET', label: 'Retention held back', sub: (c.retention * 100).toFixed(1) + '% (95-day) is under 59%', amt: -c.retCut, rows: [], note: 'Half of your ' + money(c.mrcPay) + ' in new-line, BYOD and free-line pay is held back this week.' });
-  if (c.chargebacks) out.push({ key: 'cat:CB', label: 'Chargebacks', sub: plural(rep.chargebacks.length, 'chargeback'), amt: -c.chargebacks,
-    rows: rep.chargebacks.map(function (x) { return { date: x.date ? dayLabel(x.date) : '', inv: x.inv || '', tag: '', plan: 'Chargeback', dev: x.what || '', pay: money(-x.amount) }; }) });
+  if (c.cbDue) {
+    var cbRows = rep.chargebacks.map(function (x) { return { date: x.date ? dayLabel(x.date) : '', inv: x.inv || '', tag: '', plan: 'Chargeback', dev: x.what || '', pay: money(-x.amount) }; });
+    if (c.cbCarryIn) cbRows.unshift({ date: '', inv: '', tag: '', plan: 'Balance from earlier weeks', dev: 'Chargebacks your weekly bonus didn\'t cover yet', pay: money(-c.cbCarryIn) });
+    out.push({ key: 'cat:CB', label: 'Chargebacks', sub: (c.cbCarryIn || c.cbCarryOut ? money(c.cbDue) + ' owed · ' + money(c.chargebacks) + ' taken this week' + (c.cbCarryOut ? ' · ' + money(c.cbCarryOut) + ' carries to next week' : '') : plural(rep.chargebacks.length, 'chargeback')), amt: -c.chargebacks, rows: cbRows,
+      note: c.cbCarryOut ? 'A chargeback can take your weekly bonus down to $0, not below. The ' + money(c.cbCarryOut) + ' left comes out of next week.' : '' });
+  }
   unpaid.forEach(function (k) { out.push(k); });
   out.forEach(function (k) { k.amtText = money(k.amt); k.amtStyle = 'white-space: nowrap; font-size: 16px; color: ' + (k.amt < 0 ? '#9A3412' : k.amt > 0 ? '#1C1420' : '#6B5E70'); k.hasRows = k.rows.length > 0; k.note = k.note || ''; });
   return out;
@@ -423,7 +431,7 @@ function slipVals(data, ntid) {
   ].map(function (r) { return { label: r[0] + ' · ' + r[1], amt: money(r[2]) }; });
   var fin = data.period.finalThrough || data.period.end;
   var repF = { lines: rep.lines.filter(function (l) { return l.date <= fin; }), days: rep.days.filter(function (d) { return d.date <= fin; }),
-    affirm: [], retention: rep.retention, status: rep.status, statusDate: rep.statusDate, chargebacks: rep.chargebacks || [], mim: (rep.mim || []).filter(function (m) { return !m.date || m.date <= fin; }) };
+    affirm: [], cbCarryIn: rep.cbCarryIn, retention: rep.retention, status: rep.status, statusDate: rep.statusDate, chargebacks: rep.chargebacks || [], mim: (rep.mim || []).filter(function (m) { return !m.date || m.date <= fin; }) };
   var hc = computeRep(repF);
   var pending = fin < data.period.end;
   var mk = MARKETS[rep.market] || '';
@@ -529,6 +537,7 @@ function dbLoad() {
   seedDefaults();
 }
 function dbSave(key, who, note) {
+  if (typeof CB_CACHE !== 'undefined') CB_CACHE = {};
   try {
     if (key === 'acts') {
       var byMo = {};
@@ -741,6 +750,24 @@ function weeksWithData() {
 function weekLabel(ws, end) { return dayLabel(ws) + ' – ' + dayLabel(end || addDays(ws, 6)); }
 
 // Build { period, reps } for one Mon–Sun week, the shape slip_lib.js expects.
+// Chargeback rollover: a chargeback only takes EdgeLink weekly down to $0; whatever's left carries to the next week until paid
+var CB_CACHE = {}, CB_OVERRIDE = null;
+function cbCarryMap(ws) {
+  if (CB_CACHE[ws]) return CB_CACHE[ws];
+  var first = '';
+  DB.cbs.forEach(function (c) { if (c.date && (!first || c.date < first)) first = c.date; });
+  mimDeactMatches().forEach(function (x) { if (x.match && x.chargeOn && (!first || x.chargeOn < first)) first = x.chargeOn; });
+  var carry = {};
+  if (first) {
+    for (var w = weekStart(first); w < ws; w = addDays(w, 7)) {
+      if (CB_CACHE[addDays(w, 7)]) { carry = CB_CACHE[addDays(w, 7)]; continue; }
+      CB_OVERRIDE = carry; var P; try { P = buildPeriod(w); } finally { CB_OVERRIDE = null; }
+      var next = {}; P.reps.forEach(function (r) { var c = computeRep(r); if (c.cbCarryOut > 0.004) next[r.ntid] = c.cbCarryOut; });
+      carry = next; CB_CACHE[addDays(w, 7)] = carry;
+    }
+  }
+  CB_CACHE[ws] = carry; return carry;
+}
 function buildPeriod(ws) {
   var we = addDays(ws, 6), today = todayIso(), PM = planMap(), RM = rosterMap(), reps = {}, dates = [], d, i;
   for (i = 0; i < 7; i++) dates.push(addDays(ws, i));
@@ -774,6 +801,9 @@ function buildPeriod(ws) {
   }
   mimDeactMatches().forEach(function (x) { if (x.match && x.chargeOn >= ws && x.chargeOn <= we) rep(x.match.ntid).chargebacks.push({ amount: x.amount, what: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4 + ' · canceled ' + dayLabel(x.cancel), date: x.chargeOn }); });
   DB.cbs.forEach(function (c) { if (c.date >= ws && c.date <= we && c.ntid) rep(c.ntid).chargebacks.push({ amount: +c.amount, what: c.reason || 'Chargeback', date: c.date, id: c.id }); });
+  // chargeback balance still owed from earlier weeks rolls into this week
+  var carry = CB_OVERRIDE || cbCarryMap(ws);
+  for (var cid in carry) if (carry[cid] > 0.004) rep(cid).cbCarryIn = Math.round(carry[cid] * 100) / 100;
   // final-through: a day counts for the hourly incentive once its Stack Rank was loaded after that day ended
   var fin = '';
   dates.forEach(function (dt) { if (srFinal(dt)) fin = dt; });
@@ -963,6 +993,7 @@ function completeMs(account, intent) {
 
 // ---------- render ----------
 function render() {
+  CB_CACHE = {};
   if (!role) return;
   var nav = role === 'admin' ? NAV_ADMIN : role === 'coach' ? NAV_COACH : [];
   var h = '';
@@ -1015,7 +1046,7 @@ function payRows() {
   var data = buildPeriod(UI.week);
   return { data: data, rows: data.reps.map(function (r) {
     var c = computeRep(r);
-    return { r: r, c: c, act: c.weeklyAct - c.mimWeekly, flags: [c.retCut ? 'Retention ' + (r.retention * 100).toFixed(1) + '%' : '', r.status !== 'Active' ? r.status : '', c.afterTerm ? c.afterTerm + ' after status date' : '', r.coach === 'Not on roster' ? 'Not on roster' : ''].filter(Boolean).join(' · ') };
+    return { r: r, c: c, act: c.weeklyAct - c.mimWeekly, flags: [c.retCut ? 'Retention ' + (r.retention * 100).toFixed(1) + '%' : '', r.status !== 'Active' ? r.status : '', c.afterTerm ? c.afterTerm + ' after status date' : '', r.coach === 'Not on roster' ? 'Not on roster' : '', c.cbCarryOut ? (r.status === 'Terminated' ? 'Owes ' + money(c.cbCarryOut) + ' in chargebacks after final payout' : money(c.cbCarryOut) + ' chargeback carries to next week') : ''].filter(Boolean).join(' · ') };
   }) };
 }
 function renderOverview() {
@@ -1041,8 +1072,8 @@ function renderOverview() {
   html(h);
 }
 function exportPayroll() {
-  var P = payRows(), aoa = [['Pay week', P.data.period.label], [], ['NTID', 'Name', 'Coach', 'Store', 'State', 'Status', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive']];
-  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2)]); });
+  var P = payRows(), aoa = [['Pay week', P.data.period.label], [], ['NTID', 'Name', 'Coach', 'Store', 'State', 'Status', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'Chargeback balance to next week', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive']];
+  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.cbCarryOut, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2)]); });
   var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); ws['!cols'] = aoa[2].map(function () { return { wch: 16 }; });
   XLSX.utils.book_append_sheet(wb, ws, 'Payouts');
   var lines = [['NTID', 'Date', 'Invoice', 'Mobile', 'Type', 'Plan code', 'Plan', 'MRC', 'Category', 'Pay', 'Paid by']];
@@ -1074,7 +1105,7 @@ function renderCbs() {
   if (UI.cbFilter === 'week') list = list.filter(function (c) { return c.date >= ws && c.date <= we; });
   list.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
   var tot = 0; list.forEach(function (c) { tot += c.amount; });
-  var h = head('Chargebacks', 'Chargebacks come off the rep\'s EdgeLink weekly pay in the week of the chargeback date, and show in one place on the rep slip (the weekly watch list). MiM deacts are added automatically once matched.', weekPicker() + ' <button class="btn ghost" onclick="exportCbs()">Export</button> <button class="btn ghost" onclick="cbTemplate()">Import template</button>');
+  var h = head('Chargebacks', 'Chargebacks come off the rep\'s EdgeLink weekly pay in the week of the chargeback date. If a chargeback is more than that week\'s EdgeLink weekly bonus, the bonus goes to $0 and the rest carries to the next week until it\'s paid (Arcade isn\'t touched). They show in one place on the rep slip (the weekly watch list). MiM deacts are added automatically once matched.', weekPicker() + ' <button class="btn ghost" onclick="exportCbs()">Export</button> <button class="btn ghost" onclick="cbTemplate()">Import template</button>');
   h += '<div class="kpis">' + card(UI.cbFilter === 'week' ? 'This week' : 'All loaded', list.length + ' chargebacks', money(tot)) + '</div>';
   h += '<div class="card"><h3>Add a chargeback</h3><div class="bar"><input id="cb-ntid" placeholder="NTID"><input id="cb-date" type="date" value="' + todayIso() + '"><input id="cb-amt" placeholder="Amount" inputmode="decimal"><input id="cb-reason" placeholder="Reason (line, invoice, why)" style="flex:2"><button class="btn" onclick="addCb()">Add</button></div><p class="mut sm">To import many at once, use Upload reports › Chargeback import.</p></div>';
   h += '<div class="bar"><button class="tab2' + (UI.cbFilter === 'week' ? ' on' : '') + '" onclick="UI.cbFilter=\'week\';render()">This pay week</button><button class="tab2' + (UI.cbFilter === 'all' ? ' on' : '') + '" onclick="UI.cbFilter=\'all\';render()">All</button></div>';
