@@ -1091,12 +1091,12 @@ function renderOverview() {
 }
 function exportPayroll() {
   var P = payRows();
-  var H = ['NTID', 'Name', 'Coach', 'Store', 'State', 'Status', 'TOTAL PAYOUT', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'Chargeback balance to next week', 'EdgeLink weekly before chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive', 'Hourly before chargebacks'];
+  var H = ['NTID', 'First name', 'Last name', 'Coach', 'Store', 'State', 'Status', 'TOTAL PAYOUT', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'Chargeback balance to next week', 'EdgeLink weekly before chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive', 'Hourly before chargebacks'];
   var aoa = [['EdgeLink Rep Payouts · ' + P.data.period.label], ['TOTAL PAYOUT = EdgeLink weekly after retention and chargebacks. Arcade is paid by Arcade; Affirm pays monthly.'], [], H];
-  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, x.c.weekly, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.cbCarryOut, x.c.weeklyPreCb, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2), +x.c.hourlyPreCb.toFixed(2)]); });
-  var first = 4, last = aoa.length - 1, tot = ['TOTAL', plural(P.rows.length, 'rep'), '', '', '', ''];
+  P.rows.forEach(function (x) { var nm = String(x.r.name || '').trim().split(/\s+/); aoa.push([x.r.ntid, nm[0] || '', nm.slice(1).join(' '), x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, x.c.weekly, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.cbCarryOut, x.c.weeklyPreCb, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2), +x.c.hourlyPreCb.toFixed(2)]); });
+  var first = 4, last = aoa.length - 1, tot = ['TOTAL', plural(P.rows.length, 'rep'), '', '', '', '', ''], TP = H.indexOf('TOTAL PAYOUT');
   var L = function (c) { return XLSX.utils.encode_col(c); };
-  for (var c = 6; c < H.length; c++) tot.push(/Retention 95|Accessory tier|Hourly/.test(H[c]) ? '' : { f: 'SUM(' + L(c) + (first + 1) + ':' + L(c) + (last + 1) + ')' });
+  for (var c = TP; c < H.length; c++) tot.push(/Retention 95|Accessory tier|Hourly/.test(H[c]) ? '' : { f: 'SUM(' + L(c) + (first + 1) + ':' + L(c) + (last + 1) + ')' });
   aoa.push(tot);
   var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new();
   var font = { name: 'Arial', sz: 10 }, thin = { style: 'thin', color: { rgb: 'E4DCE7' } }, border = { top: thin, bottom: thin, left: thin, right: thin };
@@ -1107,20 +1107,20 @@ function exportPayroll() {
     var st = { font: font, alignment: { vertical: 'center' } };
     if (r === 0) st = { font: { name: 'Arial', sz: 14, bold: true, color: { rgb: 'E20074' } } };
     else if (r === 1) st = { font: { name: 'Arial', sz: 9, italic: true, color: { rgb: '6B5E70' } } };
-    else if (r === 3) st = { font: { name: 'Arial', sz: 10, bold: true, color: { rgb: c === 6 ? '1C1420' : 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: c === 6 ? 'FFF200' : 'E20074' } }, alignment: { wrapText: true, vertical: 'center', horizontal: 'center' }, border: border };
+    else if (r === 3) st = { font: { name: 'Arial', sz: 10, bold: true, color: { rgb: c === TP ? '1C1420' : 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: c === TP ? 'FFF200' : 'E20074' } }, alignment: { wrapText: true, vertical: 'center', horizontal: 'center' }, border: border };
     else if (r >= first) {
       var isTot = r === aoa.length - 1, g = GROUP[H[c]];
-      st = { font: { name: 'Arial', sz: c === 6 ? 11 : 10, bold: isTot || c === 6 }, border: border, alignment: { vertical: 'center' } };
-      if (g) st.fill = { patternType: 'solid', fgColor: { rgb: c === 6 ? 'FFF200' : g } };
-      if (isTot) { st.fill = { patternType: 'solid', fgColor: { rgb: c === 6 ? 'FFF200' : '5B1F6E' } }; st.font.color = { rgb: c === 6 ? '1C1420' : 'FFFFFF' }; }
-      if (c >= 6 && !/Hours|Accessory tier|Retention 95/.test(H[c])) st.numFmt = MONEY;
+      st = { font: { name: 'Arial', sz: c === TP ? 11 : 10, bold: isTot || c === TP }, border: border, alignment: { vertical: 'center' } };
+      if (g) st.fill = { patternType: 'solid', fgColor: { rgb: c === TP ? 'FFF200' : g } };
+      if (isTot) { st.fill = { patternType: 'solid', fgColor: { rgb: c === TP ? 'FFF200' : '5B1F6E' } }; st.font.color = { rgb: c === TP ? '1C1420' : 'FFFFFF' }; }
+      if (c >= TP && !/Hours|Accessory tier|Retention 95/.test(H[c])) st.numFmt = MONEY;
       if (H[c] === 'Accessory tier' || H[c] === 'Retention 95-day') st.numFmt = '0.0%';
       if (H[c] === 'Hours') st.numFmt = '0.00';
-      if (!isTot && c === 6 && (cell.v || 0) > 0) st.font.color = { rgb: '1C1420' };
+      if (!isTot && c === TP && (cell.v || 0) > 0) st.font.color = { rgb: '1C1420' };
     }
     cell.s = st;
   }
-  ws['!cols'] = H.map(function (h, i) { return { wch: i === 1 ? 22 : i === 6 ? 15 : i < 6 ? 14 : 13 }; });
+  ws['!cols'] = H.map(function (h, i) { return { wch: i === 1 || i === 2 ? 15 : i === TP ? 15 : i < TP ? 14 : 13 }; });
   ws['!rows'] = [{ hpt: 22 }, {}, {}, { hpt: 42 }];
   ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } }];
   ws['!autofilter'] = { ref: 'A4:' + L(H.length - 1) + (last + 1) };
