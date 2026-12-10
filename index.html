@@ -109,7 +109,8 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid #
 <div id="main"></div>
 </div>
 <div id="toast" role="status"></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="vendor/cpexcel.js"></script>
+<script src="vendor/xlsx-style.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
 <script>
 // ---- Tiny template engine (ES5) ----
@@ -1089,13 +1090,47 @@ function renderOverview() {
   html(h);
 }
 function exportPayroll() {
-  var P = payRows(), aoa = [['Pay week', P.data.period.label], [], ['NTID', 'Name', 'Coach', 'Store', 'State', 'Status', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'Chargeback balance to next week', 'EdgeLink weekly before chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive', 'Hourly before chargebacks']];
-  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.cbCarryOut, x.c.weeklyPreCb, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2), +x.c.hourlyPreCb.toFixed(2)]); });
-  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); ws['!cols'] = aoa[2].map(function () { return { wch: 16 }; });
+  var P = payRows();
+  var H = ['NTID', 'Name', 'Coach', 'Store', 'State', 'Status', 'TOTAL PAYOUT', 'Hours', 'Line pay', 'MiM weekly', 'Accessory profit', 'Accessory tier', 'Accessory pay', 'Retention 95-day', 'Retention held back', 'Chargebacks', 'Chargeback balance to next week', 'EdgeLink weekly before chargebacks', 'EdgeLink weekly total', 'Arcade (paid by Arcade)', 'Affirm (monthly)', 'Hourly incentive', 'Hourly before chargebacks'];
+  var aoa = [['EdgeLink Rep Payouts · ' + P.data.period.label], ['TOTAL PAYOUT = EdgeLink weekly after retention and chargebacks. Arcade is paid by Arcade; Affirm pays monthly.'], [], H];
+  P.rows.forEach(function (x) { aoa.push([x.r.ntid, x.r.name, x.r.coach, niceStore(x.r.store), stateOf(x.r.store), x.r.status, x.c.weekly, +x.c.hours.toFixed(2), x.act, x.c.mimWeekly, x.c.accProfit, x.c.tierPct, x.c.accPay, x.r.retention == null ? '' : x.r.retention, -x.c.retCut, -x.c.chargebacks, x.c.cbCarryOut, x.c.weeklyPreCb, x.c.weekly, x.c.arcade, x.c.monthly, +x.c.hourly.toFixed(2), +x.c.hourlyPreCb.toFixed(2)]); });
+  var first = 4, last = aoa.length - 1, tot = ['TOTAL', plural(P.rows.length, 'rep'), '', '', '', ''];
+  var L = function (c) { return XLSX.utils.encode_col(c); };
+  for (var c = 6; c < H.length; c++) tot.push(/Retention 95|Accessory tier|Hourly/.test(H[c]) ? '' : { f: 'SUM(' + L(c) + (first + 1) + ':' + L(c) + (last + 1) + ')' });
+  aoa.push(tot);
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new();
+  var font = { name: 'Arial', sz: 10 }, thin = { style: 'thin', color: { rgb: 'E4DCE7' } }, border = { top: thin, bottom: thin, left: thin, right: thin };
+  var GROUP = { 'TOTAL PAYOUT': 'FFF200', 'Line pay': 'EAF4EC', 'MiM weekly': 'EAF4EC', 'Accessory profit': 'EAF4EC', 'Accessory tier': 'EAF4EC', 'Accessory pay': 'EAF4EC', 'Retention 95-day': 'FDECEC', 'Retention held back': 'FDECEC', 'Chargebacks': 'FDECEC', 'Chargeback balance to next week': 'FDECEC', 'EdgeLink weekly before chargebacks': 'F3EAF8', 'EdgeLink weekly total': 'F3EAF8', 'Arcade (paid by Arcade)': 'EEE8F8', 'Affirm (monthly)': 'E8F5F1' };
+  var MONEY = '$#,##0.00;[Red]-$#,##0.00;"-"';
+  for (var r = 0; r < aoa.length; r++) for (c = 0; c < H.length; c++) {
+    var ref = L(c) + (r + 1), cell = ws[ref]; if (!cell) cell = ws[ref] = { t: 's', v: '' };
+    var st = { font: font, alignment: { vertical: 'center' } };
+    if (r === 0) st = { font: { name: 'Arial', sz: 14, bold: true, color: { rgb: 'E20074' } } };
+    else if (r === 1) st = { font: { name: 'Arial', sz: 9, italic: true, color: { rgb: '6B5E70' } } };
+    else if (r === 3) st = { font: { name: 'Arial', sz: 10, bold: true, color: { rgb: c === 6 ? '1C1420' : 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: c === 6 ? 'FFF200' : 'E20074' } }, alignment: { wrapText: true, vertical: 'center', horizontal: 'center' }, border: border };
+    else if (r >= first) {
+      var isTot = r === aoa.length - 1, g = GROUP[H[c]];
+      st = { font: { name: 'Arial', sz: c === 6 ? 11 : 10, bold: isTot || c === 6 }, border: border, alignment: { vertical: 'center' } };
+      if (g) st.fill = { patternType: 'solid', fgColor: { rgb: c === 6 ? 'FFF200' : g } };
+      if (isTot) { st.fill = { patternType: 'solid', fgColor: { rgb: c === 6 ? 'FFF200' : '5B1F6E' } }; st.font.color = { rgb: c === 6 ? '1C1420' : 'FFFFFF' }; }
+      if (c >= 6 && !/Hours|Accessory tier|Retention 95/.test(H[c])) st.numFmt = MONEY;
+      if (H[c] === 'Accessory tier' || H[c] === 'Retention 95-day') st.numFmt = '0.0%';
+      if (H[c] === 'Hours') st.numFmt = '0.00';
+      if (!isTot && c === 6 && (cell.v || 0) > 0) st.font.color = { rgb: '1C1420' };
+    }
+    cell.s = st;
+  }
+  ws['!cols'] = H.map(function (h, i) { return { wch: i === 1 ? 22 : i === 6 ? 15 : i < 6 ? 14 : 13 }; });
+  ws['!rows'] = [{ hpt: 22 }, {}, {}, { hpt: 42 }];
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } }];
+  ws['!autofilter'] = { ref: 'A4:' + L(H.length - 1) + (last + 1) };
   XLSX.utils.book_append_sheet(wb, ws, 'Payouts');
   var lines = [['NTID', 'Date', 'Invoice', 'Mobile', 'Type', 'Plan code', 'Plan', 'MRC', 'Category', 'Pay', 'Paid by']];
   P.rows.forEach(function (x) { x.r.lines.forEach(function (l) { lines.push([x.r.ntid, l.date, l.inv, l.mobile, l.act, l.planCode, l.plan, l.mrc, l.cat, RATES[l.cat] || 0, ARCADE_CATS[l.cat] ? 'Arcade' : 'Weekly']); }); });
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lines), 'Line detail');
+  var ws2 = XLSX.utils.aoa_to_sheet(lines);
+  for (var r2 = 0; r2 < lines.length; r2++) for (var c2 = 0; c2 < 11; c2++) { var rf = L(c2) + (r2 + 1); if (!ws2[rf]) ws2[rf] = { t: 's', v: '' }; ws2[rf].s = r2 === 0 ? { font: { name: 'Arial', sz: 10, bold: true, color: { rgb: 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: '5B1F6E' } }, border: border } : (function () { var o = { font: font, border: border }; if (c2 === 7 || c2 === 9) o.numFmt = MONEY; if (lines[r2][10] === 'Arcade') o.fill = { patternType: 'solid', fgColor: { rgb: 'EEE8F8' } }; return o; })(); }
+  ws2['!cols'] = [12, 12, 12, 13, 14, 12, 26, 9, 22, 9, 9].map(function (w) { return { wch: w }; });
+  XLSX.utils.book_append_sheet(wb, ws2, 'Line detail');
   XLSX.writeFile(wb, 'EdgeLink_Rep_Payouts_' + UI.week + '.xlsx');
   audit('Export payroll', P.data.period.label);
 }
