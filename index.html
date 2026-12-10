@@ -842,11 +842,16 @@ function mimDeactMatches() {
     for (var o in DB.mimacts) { var m = DB.mimacts[o]; if (m.last4 === x.last4 && m.status === 'Active') cands.push({ order: o, m: m }); }
     if (cands.length > 1) cands = cands.filter(function (c) { return c.m.banact === x.banact; });
     var row = { key: k, chargeOn: x.chargeOn || x.loaded || x.cancel, setByHR: !!x.chargeOn, cancel: x.cancel, banact: x.banact, last4: x.last4, rep: x.rep, lines: x.lines, match: null, amount: 0, flag: '' };
-    if (x.assignTo) { row.match = { ntid: x.assignTo, order: 'assigned by HR' }; var r0 = mimRateOn(x.banact); row.amount = x.lines * (+r0.weekly + +r0.arcade); row.result = 'Assigned by HR · charged at ' + r0.name; }
+    if (x.assignTo) { row.match = { ntid: x.assignTo, order: 'assigned by HR' }; var r0 = mimRateOn(x.banact); row.amount = x.lines * (+r0.weekly + +r0.arcade); row.result = 'Assigned by HR · paid in the week of ' + dayLabel(weekStart(x.banact)) + ' at ' + r0.name + ' (' + money(+r0.weekly) + ' weekly + ' + money(+r0.arcade) + ' Arcade per line) · ' + plural(x.lines, 'line') + ' = ' + money(row.amount); }
     else if (cands.length === 1) {
       var c = cands[0], rt = mimRateOn(mimDay(c.m));
       if (mimUnmatched(c.order, c.m)) { row.flag = 'Matched order ' + c.order + ', but that order has no rep yet. Match it on the Match MiM tab'; }
-      else { row.match = { ntid: mimNtid(c.order, c.m), order: c.order }; row.amount = x.lines * (+rt.weekly + +rt.arcade); row.result = 'Charged back ' + x.lines + ' × (' + money(+rt.weekly) + ' + ' + money(+rt.arcade) + ') = ' + money(row.amount) + ' · paid at ' + rt.name; }
+      else {
+        // charge back exactly what was paid: the rate from the pay week the order was activated (BAN ActDate), on no more lines than were paid
+        var paidLines = c.m.lines || x.lines, n = Math.min(x.lines, paidLines), pw = weekStart(mimDay(c.m));
+        row.match = { ntid: mimNtid(c.order, c.m), order: c.order }; row.lines = n; row.amount = n * (+rt.weekly + +rt.arcade);
+        row.result = 'Paid in the week of ' + dayLabel(pw) + ' at ' + rt.name + ' (' + money(+rt.weekly) + ' weekly + ' + money(+rt.arcade) + ' Arcade per line) · ' + n + ' of ' + plural(paidLines, 'paid line') + ' charged back = ' + money(row.amount);
+      }
     } else row.flag = cands.length ? cands.length + " orders share BAN ••" + x.last4 + "; can't tell which" : 'No MiM activation found for BAN ••' + x.last4 + ' activated ' + x.banact + ' in the loaded MiM activation reports';
     out.push(row);
   }
