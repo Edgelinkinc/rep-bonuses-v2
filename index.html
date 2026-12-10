@@ -961,7 +961,7 @@ function runUpload(type) {
   });
 }
 
-var REP_VIEW_CLOSED = true;   // rep pay slips hidden while under construction; HR/Admin and coaches unaffected
+var REP_VIEW_CLOSED = false;   // rep pay slips hidden while under construction; HR/Admin and coaches unaffected
 // ---------- app state ----------
 var UI = { tab: 'overview', week: null, viewRep: null, slipTab: 'pay', open: false, inv: {}, cbFilter: 'all', rosterFilter: 'All', logFilter: 'All', coachFilter: 'all', q: '' };
 var NAV_ADMIN = [['overview', 'Payouts'], ['upload', 'Upload reports'], ['cbs', 'Chargebacks'], ['mim', 'MiM & retention'], ['mimmatch', 'Match MiM'], ['roster', 'Roster'], ['log', 'Login log'], ['rates', 'Rates & settings'], ['structure', 'Structure']];
