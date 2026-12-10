@@ -190,7 +190,7 @@ var RATES = {
   'NL FEAT $65/$60': 4, 'NL FEAT $55/$50': 5, 'NL FEAT $45/$40': 4, 'NL FEAT $35/$30': 3, 'NL FEAT Under $30': 0,
   'NL NOFEAT $65/$60': 2, 'NL NOFEAT $55/$50': 2, 'NL NOFEAT $45/$40': 2, 'NL NOFEAT $35/$30': 2, 'NL NOFEAT Under $30': 0,
   'BYOD 40L1WEB': 10, 'BYOD $55/$50': 5, 'BYOD $45/$40': 4, 'BYOD $35/$30': 3, 'BYOD Under $25': 0,
-  'UPG PROT': 3, 'UPG NOPROT': 2, 'SWAP': 0, 'REACT': 3, 'WATCH': 3, 'FREELINE': 1, 'PROMO10': 1,
+  'UPG PROT': 3, 'UPG NOPROT': 2, 'SWAP': 0, 'REACT': 3, 'WATCH': 3, 'FREELINE': 1, 'PROMO10': 1, 'TABLET BYOD': 0,
   'HINT': 10, 'HINT REACT': 10, 'HINT NOPAY': 0, 'TABLET': 2, 'BTS': 2, 'NOPAY 4TH': 0,
   'MIM': 20, 'MIM ARCADE': 10, 'MIM ACC BONUS': 10, 'MIM ACC MIN': 75, 'RETENTION MIN': 0.59, 'RETENTION CUT': 0.5,
   'AFFIRM HI': 15, 'AFFIRM LO': 5, 'AFFIRM MIN': 150
@@ -229,7 +229,7 @@ function describe(cat) {
     'UPG PROT': ['Upgrade', 'Device sold + qualifying protection'],
     'UPG NOPROT': ['Upgrade', 'Device sold, no qualifying protection'],
     'SWAP': ['Upgrade', 'No device sold (swap), not paid'],
-    'REACT': ['React', 'Reactivation'], 'WATCH': ['Watch', 'Watch line'], 'FREELINE': ['Free line', '$10 AAL promo'], 'PROMO10': ['New line', 'PROMO10 · $1 paid through Arcade'],
+    'REACT': ['React', 'Reactivation'], 'WATCH': ['Watch', 'Watch line'], 'FREELINE': ['Free line', '$10 AAL promo'], 'PROMO10': ['New line', 'PROMO10 · $1 paid through Arcade'], 'TABLET BYOD': ['Tablet', 'BYOD tablet · doesn’t qualify for pay'],
     'HINT': ['HINT', 'Gateway sold · paid through Arcade'], 'HINT REACT': ['HINT', 'Reactivated HSI (Unltd Promo Plan) · paid through Arcade'], 'HINT NOPAY': ['HINT', 'No gateway sold · not paid'],
     'TABLET': ['Tablet', 'Paid through Arcade'],
     'BTS': ['BTS', 'Hotspot / Chromebook / connected device · paid weekly'],
@@ -732,7 +732,7 @@ function classify(l, PM) {
   if (at === 'Upgrade') { if (!hasDev) return 'SWAP'; return l.prot ? 'UPG PROT' : 'UPG NOPROT'; }
   var pc = (String(l.pc || '') + ' ' + String(l.promo || '')).toUpperCase().replace(/ /g, '');
   if (pc.indexOf('AAL10') >= 0 || pc.indexOf('10AAL') >= 0 || up(l.pc) === 'MAU55L4' || pd === '$10 AAL') return 'FREELINE';
-  if (rule === 'TABLET' || (pd.indexOf('TABLET') >= 0 && !rule)) return 'TABLET';
+  if (rule === 'TABLET' || (pd.indexOf('TABLET') >= 0 && !rule)) return l.src === 'Line Only' ? 'TABLET BYOD' : 'TABLET';   // BYOD tablets don't pay
   if (rule === 'BTS') return 'BTS';
   if (rule === 'WATCH' || (pd.indexOf('WATCH') >= 0 && !rule)) return 'WATCH';
   if (rule === 'NOT PAID') return 'NOPAY 4TH';
