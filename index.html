@@ -318,8 +318,11 @@ function computeRep(rep) {
   rep.days.forEach(function (d) { out.accSales += d.accSales; out.accProfit += d.accProfit; out.hours += d.hours; });
   var t = tierFor(out.accSales); out.tierPct = out.accSales > 0 ? t[1] : 0;
   out.accPay = Math.round(out.accProfit * out.tierPct * 100) / 100;
-  out.cbCarryIn = rep.cbCarryIn || 0;
-  out.cbDue = Math.round((rep.chargebacks.reduce(function (a, c) { return a + c.amount; }, 0) + out.cbCarryIn) * 100) / 100;
+  // chargebacks owed: balances carried from earlier weeks (oldest first), then this week's
+  var cbItems = (rep.cbCarryItems || []).map(function (i) { return { key: i.key, kind: i.kind, date: i.date, inv: i.inv, tag: i.tag, what: i.what, amount: i.amount, owed: i.left, fromWeek: i.fromWeek, carried: true }; })
+    .concat(rep.chargebacks.slice().sort(function (a, b) { return (a.date || '') < (b.date || '') ? -1 : 1; }).map(function (i) { return { key: i.key, kind: i.kind || 'Chargeback', date: i.date, inv: i.inv || '', tag: i.tag || '', what: i.what, amount: i.amount, owed: i.amount, carried: false }; }));
+  out.cbCarryIn = Math.round(cbItems.filter(function (i) { return i.carried; }).reduce(function (a, i) { return a + i.owed; }, 0) * 100) / 100;
+  out.cbDue = Math.round(cbItems.reduce(function (a, i) { return a + i.owed; }, 0) * 100) / 100;
   // Retention: under 59% (95-day) takes half of the MRC-based line pay (new lines, BYOD, free line)
   out.retention = rep.retention; out.mrcPay = 0;
   rep.lines.forEach(function (l) { if (/^(NL |BYOD )/.test(l.cat) || l.cat === 'FREELINE') out.mrcPay += RATES[l.cat] || 0; });
@@ -327,6 +330,8 @@ function computeRep(rep) {
   var gross = Math.round((out.weeklyAct + out.accPay - out.retCut) * 100) / 100;
   out.chargebacks = Math.min(out.cbDue, Math.max(0, gross));   // a chargeback takes the weekly bonus down to $0, never below
   out.cbCarryOut = Math.round((out.cbDue - out.chargebacks) * 100) / 100;
+  var room = out.chargebacks; cbItems.forEach(function (i) { i.taken = Math.round(Math.min(i.owed, room) * 100) / 100; room = Math.round((room - i.taken) * 100) / 100; i.left = Math.round((i.owed - i.taken) * 100) / 100; });
+  out.cbItems = cbItems;
   out.weekly = gross - out.chargebacks;
   var MON = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   out.affirm = rep.affirm.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (a) { var hi = a.acc >= RATES['AFFIRM MIN']; return { inv: a.inv, date: dayLabel(a.date), invAmt: money(a.invAmt), financed: money(a.financed), acc: money(a.acc), rule: (hi ? '$150+ in accessories ✓' : 'Under $150 in accessories') + (a.otherMonth ? ' · ' + MON[+a.date.slice(5, 7) - 1] + ' app, paid with ' + MON[+a.date.slice(5, 7) - 1] : ''), ruleStyle: hi ? 'color: #1B5E33' : 'color: #7A4A00', pay: money(hi ? RATES['AFFIRM HI'] : RATES['AFFIRM LO']), hi: hi }; });
@@ -413,8 +418,12 @@ function payCats(rep, c) {
     note: 'Paid at the tier your week\'s total accessory sales reach.' });
   if (c.retCut) out.push({ key: 'cat:RET', label: 'Retention held back', sub: (c.retention * 100).toFixed(1) + '% (95-day) is under 59%', amt: -c.retCut, rows: [], note: 'Half of your ' + money(c.mrcPay) + ' in new-line, BYOD and free-line pay is held back this week.' });
   if (c.cbDue) {
-    var cbRows = rep.chargebacks.map(function (x) { return { date: x.date ? dayLabel(x.date) : '', inv: x.inv || '', tag: '', plan: 'Chargeback', dev: x.what || '', pay: money(-x.amount) }; });
-    if (c.cbCarryIn) cbRows.unshift({ date: '', inv: '', tag: '', plan: 'Balance from earlier weeks', dev: 'Chargebacks your weekly bonus didn\'t cover yet', pay: money(-c.cbCarryIn) });
+    var cbRows = c.cbItems.map(function (x) {
+      var parts = [x.what || ''];
+      parts.push(x.carried ? 'Charged ' + money(x.amount) + ' · ' + money(x.owed) + ' still owed coming into this week' : 'Charged ' + money(x.amount));
+      parts.push(money(x.taken) + ' taken this week' + (x.left > 0 ? ' · ' + money(x.left) + ' carries to next week' : x.owed ? ' · paid in full' : ''));
+      return { date: x.date ? dayLabel(x.date) : '', inv: x.inv || '', tag: x.tag || '', plan: x.kind + (x.carried ? ' · carried from week of ' + dayLabel(x.fromWeek) : ''), dev: parts.join(' · '), pay: money(-x.taken) };
+    });
     out.push({ key: 'cat:CB', label: 'Chargebacks', sub: (c.cbCarryIn || c.cbCarryOut ? money(c.cbDue) + ' owed · ' + money(c.chargebacks) + ' taken this week' + (c.cbCarryOut ? ' · ' + money(c.cbCarryOut) + ' carries to next week' : '') : plural(rep.chargebacks.length, 'chargeback')), amt: -c.chargebacks, rows: cbRows,
       note: c.cbCarryOut ? 'A chargeback can take your weekly bonus down to $0, not below. The ' + money(c.cbCarryOut) + ' left comes out of next week.' : '' });
   }
@@ -433,7 +442,7 @@ function slipVals(data, ntid) {
   ].map(function (r) { return { label: r[0] + ' · ' + r[1], amt: money(r[2]) }; });
   var fin = data.period.finalThrough || data.period.end;
   var repF = { lines: rep.lines.filter(function (l) { return l.date <= fin; }), days: rep.days.filter(function (d) { return d.date <= fin; }),
-    affirm: [], cbCarryIn: rep.cbCarryIn, retention: rep.retention, status: rep.status, statusDate: rep.statusDate, chargebacks: rep.chargebacks || [], mim: (rep.mim || []).filter(function (m) { return !m.date || m.date <= fin; }) };
+    affirm: [], cbCarryItems: rep.cbCarryItems, retention: rep.retention, status: rep.status, statusDate: rep.statusDate, chargebacks: rep.chargebacks || [], mim: (rep.mim || []).filter(function (m) { return !m.date || m.date <= fin; }) };
   var hc = computeRep(repF);
   var pending = fin < data.period.end;
   var mk = MARKETS[rep.market] || '';
@@ -765,7 +774,7 @@ function cbCarryMap(ws) {
     for (var w = weekStart(first); w < ws; w = addDays(w, 7)) {
       if (CB_CACHE[addDays(w, 7)]) { carry = CB_CACHE[addDays(w, 7)]; continue; }
       CB_OVERRIDE = carry; var P; try { P = buildPeriod(w); } finally { CB_OVERRIDE = null; }
-      var next = {}; P.reps.forEach(function (r) { var c = computeRep(r); if (c.cbCarryOut > 0.004) next[r.ntid] = c.cbCarryOut; });
+      var next = {}; P.reps.forEach(function (r) { var c = computeRep(r); var left = c.cbItems.filter(function (i) { return i.left > 0.004; }).map(function (i) { return { key: i.key, kind: i.kind, date: i.date, inv: i.inv, tag: i.tag, what: i.what, amount: i.amount, left: i.left, fromWeek: i.fromWeek || w }; }); if (left.length) next[r.ntid] = left; });
       carry = next; CB_CACHE[addDays(w, 7)] = carry;
     }
   }
@@ -802,11 +811,11 @@ function buildPeriod(ws) {
     var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
     var rt = mimRateOn(md); rep(mimNtid(o, m)).mim.push({ date: md, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus });
   }
-  mimDeactMatches().forEach(function (x) { if (x.match && x.chargeOn >= ws && x.chargeOn <= we) rep(x.match.ntid).chargebacks.push({ amount: x.amount, what: 'MiM deact · order ' + x.match.order + ' · BAN ••' + x.last4 + ' · canceled ' + dayLabel(x.cancel), date: x.chargeOn }); });
-  DB.cbs.forEach(function (c) { if (c.date >= ws && c.date <= we && c.ntid) rep(c.ntid).chargebacks.push({ amount: +c.amount, what: c.reason || 'Chargeback', date: c.date, id: c.id }); });
+  mimDeactMatches().forEach(function (x) { if (x.match && x.chargeOn >= ws && x.chargeOn <= we) rep(x.match.ntid).chargebacks.push({ key: 'mim:' + x.key, kind: 'MiM deact', amount: x.amount, date: x.chargeOn, inv: x.match.order === 'assigned by HR' ? 'MiM' : 'Order ' + x.match.order, tag: 'BAN ••' + x.last4, what: plural(x.lines, 'line') + ' canceled ' + dayLabel(x.cancel) + ' (BAN activated ' + dayLabel(x.banact) + ') · ' + (x.result || '') }); });
+  DB.cbs.forEach(function (c) { if (c.date >= ws && c.date <= we && c.ntid) rep(c.ntid).chargebacks.push({ key: 'cb:' + c.id, kind: 'Chargeback', amount: +c.amount, what: (c.reason || 'Chargeback') + (c.source && c.source !== 'manual' ? ' · from ' + c.source : ' · added by HR'), date: c.date, id: c.id, inv: c.inv || '', tag: c.mobile ? 'Mobile ' + c.mobile : '' }); });
   // chargeback balance still owed from earlier weeks rolls into this week
   var carry = CB_OVERRIDE || cbCarryMap(ws);
-  for (var cid in carry) if (carry[cid] > 0.004) rep(cid).cbCarryIn = Math.round(carry[cid] * 100) / 100;
+  for (var cid in carry) if (carry[cid] && carry[cid].length) rep(cid).cbCarryItems = carry[cid];
   // final-through: a day counts for the hourly incentive once its Stack Rank was loaded after that day ended
   var fin = '';
   dates.forEach(function (dt) { if (srFinal(dt)) fin = dt; });
