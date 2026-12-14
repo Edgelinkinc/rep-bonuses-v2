@@ -782,6 +782,21 @@ function cbCarryMap(ws) {
   }
   CB_CACHE[ws] = carry; return carry;
 }
+function retWeeks() {
+  var R = DB.retention || (DB.retention = {});
+  if (!R.weeks) {
+    R.weeks = {};
+    if (R.rows && Object.keys(R.rows).length) { var ld = (DB.uploads && DB.uploads.ret && DB.uploads.ret.at) ? new Date(DB.uploads.ret.at).toISOString().slice(0, 10) : (R.asOf || todayIso()); R.weeks[addDays(weekStart(ld), -7)] = { asOf: R.asOf || ld, rows: R.rows }; }
+  }
+  return R.weeks;
+}
+// retention file used for pay week ws: its own file if loaded, otherwise the latest earlier closed week (estimate)
+function retSource(ws) {
+  var W = retWeeks(); if (W[ws]) return { week: ws, own: true, f: W[ws] };
+  var ks = Object.keys(W).filter(function (k) { return k < ws; }).sort();
+  return ks.length ? { week: ks[ks.length - 1], own: false, f: W[ks[ks.length - 1]] } : null;
+}
+function retOf(ws, id) { var s = retSource(ws), v = s ? s.f.rows[id] : null; return (v == null || v === '') ? null : +v; }
 function buildPeriod(ws) {
   var we = addDays(ws, 6), today = todayIso(), PM = planMap(), RM = rosterMap(), reps = {}, dates = [], d, i;
   for (i = 0; i < 7; i++) dates.push(addDays(ws, i));
@@ -791,7 +806,7 @@ function buildPeriod(ws) {
       var ro = RM[id] || {}, st = DB.status[id] || null;
       r = reps[id] = { ntid: id, rtbdiUser: id !== up(u) ? up(u) : undefined, name: ro.name || nameHint || id, coach: ro.coach || 'Not on roster', homeStore: ro.store || '', store: '', market: '', days: [], lines: [], affirm: [], chargebacks: [], mim: [], mimPending: [], retention: null,
         status: st ? st.status : 'Active', statusDate: st ? st.date : undefined, _stores: {} };
-      var rv = DB.retention.rows[id]; r.retention = (rv == null || rv === '') ? null : +rv;
+      r.retention = retOf(ws, id);
     }
     if (store) { r._stores[store] = (r._stores[store] || 0) + 1; }
     if (mkt && !r.market) r.market = mkt;
@@ -939,10 +954,11 @@ var UPLOADS = {
     });
     dbSave('mimdeacts'); noteUpload('mimdeact', file, n + ' deacts'); return n + ' MiM deacts loaded';
   } },
-  ret: { name: 'Retention report', needsDate: true, dateLabel: 'Retention as of', hint: 'Uses the 95-day DCS retention column. Replaces the previous retention file.', parse: function (wb, file, day) {
+  ret: { name: 'Retention report', needsDate: true, weekPick: true, weekDefault: 1, dateLabel: 'Closes pay week', hint: 'Uses the 95-day DCS retention column. The file you load today closes last week (pick another week if needed). Each pay week keeps its own retention file; loading again for the same week replaces only that week. The open week uses the latest closed week\'s retention until its own file is loaded.', parse: function (wb, file, day) {
     var rows = sheetRows(wb, 'Employee Name'), c = DB.settings.retentionColumn, out = {}, n = 0;
     rows.forEach(function (r) { var m = /\((\w+)\)/.exec(String(r['Employee Name'] || '')); if (!m) return; var v = r[c]; out[aliasOf(m[1])] = (v === '' || v == null) ? '' : num(v); n++; });
-    DB.retention = { asOf: day || todayIso(), rows: out }; dbSave('retention'); noteUpload('ret', file, 'as of ' + dayLabel(DB.retention.asOf)); return n + ' reps loaded';
+    var wk = day || addDays(weekStart(todayIso()), -7); retWeeks(); DB.retention.weeks[wk] = { asOf: todayIso(), rows: out };
+    dbSave('retention'); noteUpload('ret', file, 'closes ' + weekLabel(wk, addDays(wk, 6))); return n + ' reps loaded · closes ' + weekLabel(wk, addDays(wk, 6));
   } },
   cb: { name: 'Chargeback import', hint: 'Columns: NTID, Date, Amount, Reason (Invoice and Mobile optional). Positive amounts are taken off weekly pay.', parse: function (wb, file) {
     var rows = sheetRows(wb, 'ntid'), n = 0;
@@ -1042,7 +1058,7 @@ function weekPicker() {
 function renderSlip(ntid, isRep) {
   var data = buildPeriod(UI.week), have = false;
   data.reps.forEach(function (r) { if (r.ntid === ntid) have = true; });
-  if (!have) { var ro = rosterMap()[ntid] || {}, st = DB.status[ntid]; data.reps.push({ ntid: ntid, name: ro.name || ntid, coach: ro.coach || '', store: ro.store || '', market: '', days: [], lines: [], affirm: [], chargebacks: [], mim: [], mimPending: [], retention: DB.retention.rows[ntid] === '' || DB.retention.rows[ntid] == null ? null : +DB.retention.rows[ntid], status: st ? st.status : 'Active', statusDate: st ? st.date : undefined }); }
+  if (!have) { var ro = rosterMap()[ntid] || {}, st = DB.status[ntid]; data.reps.push({ ntid: ntid, name: ro.name || ntid, coach: ro.coach || '', store: ro.store || '', market: '', days: [], lines: [], affirm: [], chargebacks: [], mim: [], mimPending: [], retention: retOf(UI.week, ntid), status: st ? st.status : 'Active', statusDate: st ? st.date : undefined }); }
   var v = slipVals(data, ntid);
   var la = DB.uploads.act; v.liveText = la ? 'Live · updated ' + new Date(la.at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' · refreshes every 1–2 hrs' : 'Waiting for the first sales pull';
   v.onPay = UI.slipTab === 'pay' || !isRep; v.onStructure = isRep && UI.slipTab === 'structure';
@@ -1141,7 +1157,7 @@ function renderUpload() {
   for (var k in UPLOADS) {
     var u = UPLOADS[k], last = DB.uploads[k];
     h += '<div class="card up"><h3>' + esc(u.name) + '</h3><p class="mut">' + esc(u.hint) + '</p>' +
-      '<input type="file" id="up-' + k + '" accept=".csv,.xls,.xlsx">' + (u.weekPick ? '<label class="mut">' + esc(u.dateLabel) + ' <select id="upd-' + k + '">' + [0, 1, 2, 3, 4].map(function (i) { var w = addDays(weekStart(todayIso()), -7 * i); return '<option value="' + w + '">' + weekLabel(w, addDays(w, 6)) + (i === 0 ? ' (this week)' : i === 1 ? ' (last week)' : '') + '</option>'; }).join('') + '</select></label>' : u.needsDate ? '<label class="mut">' + esc(u.dateLabel || 'Day it covers') + ' <input type="date" id="upd-' + k + '" value="' + (k === 'sr' ? addDays(todayIso(), -1) : todayIso()) + '"></label>' : '') +
+      '<input type="file" id="up-' + k + '" accept=".csv,.xls,.xlsx">' + (u.weekPick ? '<label class="mut">' + esc(u.dateLabel) + ' <select id="upd-' + k + '">' + [0, 1, 2, 3, 4].map(function (i) { var w = addDays(weekStart(todayIso()), -7 * i); return '<option value="' + w + '"' + (i === (u.weekDefault || 0) ? ' selected' : '') + '>' + weekLabel(w, addDays(w, 6)) + (i === 0 ? ' (this week)' : i === 1 ? ' (last week)' : '') + '</option>'; }).join('') + '</select></label>' : u.needsDate ? '<label class="mut">' + esc(u.dateLabel || 'Day it covers') + ' <input type="date" id="upd-' + k + '" value="' + (k === 'sr' ? addDays(todayIso(), -1) : todayIso()) + '"></label>' : '') +
       '<button class="btn" onclick="runUpload(\'' + k + '\')">Load</button>' +
       '<div class="mut sm">' + (last ? 'Last loaded ' + new Date(last.at).toLocaleString() + ' · ' + esc(last.file) + ' · ' + esc(last.covers) + ' · ' + esc(last.by) : 'Nothing loaded yet') + '</div></div>';
   }
@@ -1191,7 +1207,7 @@ function renderMim() {
   h += '</table></div></div><div class="card"><h3>MiM activations</h3><div class="tw"><table class="tbl"><tr><th>BAN ActDate</th><th>Order #</th><th>BAN</th><th>Rep</th><th>Store</th><th>Status</th><th class="r">Lines</th><th>Result</th></tr>';
   acts.slice(0, 400).forEach(function (a) { h += '<tr class="' + (a.st === 'f' ? 'fl' : '') + '"><td>' + dayLabel(mimDay(a.m)) + '</td><td>' + esc(a.o) + '</td><td>••' + esc(a.m.last4) + '</td><td>' + esc(a.m.rep) + (DB.mimassign[a.o] ? '<div class="ok sm">Matched by HR to ' + esc(DB.mimassign[a.o].ntid) + '</div>' : '') + '</td><td>' + esc(String(a.m.store || '').split(' : ')[1] || a.m.store) + '</td><td>' + esc(a.m.status) + '</td><td class="r">' + a.m.lines + '</td><td class="' + (a.st === 'f' ? 'neg b' : a.st === 'p' ? 'warn' : 'ok') + '">' + esc(a.res) + '</td></tr>'; });
   if (!acts.length) h += '<tr><td colspan="8" class="empty">No MiM activation reports loaded.</td></tr>';
-  h += '</table></div></div><div class="card"><h3>Retention under ' + Math.round(RATES['RETENTION MIN'] * 100) + '% (' + esc(DB.settings.retentionColumn) + (DB.retention.asOf ? ', as of ' + dayLabel(DB.retention.asOf) : '') + ')</h3><p class="mut sm">Half of each rep\'s new voice pay (new lines, BYOD, free lines) is held back for the week. Reps with no retention on file pay in full.</p><table class="tbl"><tr><th>Rep</th><th>NTID</th><th>Store</th><th class="r">Retention</th><th class="r">New voice pay</th><th class="r">Held back</th></tr>';
+  h += '</table></div></div><div class="card"><h3>Retention under ' + Math.round(RATES['RETENTION MIN'] * 100) + '% (' + esc(DB.settings.retentionColumn) + ')</h3>' + (function () { var s = retSource(UI.week); return '<p class="mut sm"><b>' + (!s ? 'No retention file covers this week yet, so nobody is held back.' : s.own ? 'This week is closed with the retention file loaded ' + dayLabel(s.f.asOf) + '.' : 'This week\'s retention isn\'t loaded yet. Using last closed week (' + weekLabel(s.week, addDays(s.week, 6)) + ') until it is.') + '</b></p>'; })() + '<p class="mut sm">Half of each rep\'s new voice pay (new lines, BYOD, free lines) is held back for the week. Reps with no retention on file pay in full.</p><table class="tbl"><tr><th>Rep</th><th>NTID</th><th>Store</th><th class="r">Retention</th><th class="r">New voice pay</th><th class="r">Held back</th></tr>';
   under.sort(function (a, b) { return a.r.retention - b.r.retention; }).forEach(function (x) { h += '<tr><td><b>' + esc(x.r.name) + '</b></td><td>' + esc(x.r.ntid) + '</td><td>' + esc(niceStore(x.r.store)) + '</td><td class="r neg b">' + (x.r.retention * 100).toFixed(1) + '%</td><td class="r">' + money(x.c.mrcPay) + '</td><td class="r neg b">' + money(-x.c.retCut) + '</td></tr>'; });
   if (!under.length) h += '<tr><td colspan="6" class="empty">Nobody under the threshold this week.</td></tr>';
   html(h + '</table></div>');
