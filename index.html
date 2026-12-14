@@ -1263,7 +1263,7 @@ function addNewRep(id) {
 }
 function ignoreRep(id) { DB.settings.ignoreReps = DB.settings.ignoreReps || {}; DB.settings.ignoreReps[id] = { by: whoAmI(), at: nowIso() }; dbSave('settings', null, id + ' marked Not a rep'); render(); }
 function stateOf(store) { var m = /^([A-Z]{2})-/.exec(String(store || '').trim().toUpperCase()); return m ? m[1] : ''; }
-function storeSet() { var s = {}; (DB.settings.storeList || []).forEach(function (x) { s[x] = 1; }); DB.roster.forEach(function (r) { String(r.store || '').split(', ').forEach(function (x) { if (x) s[x] = 1; }); }); return s; }
+function storeSet() { var s = { 'OFFICE': 1 }; (DB.settings.storeList || []).forEach(function (x) { s[x] = 1; }); DB.roster.forEach(function (r) { String(r.store || '').split(', ').forEach(function (x) { if (x) s[x] = 1; }); }); return s; }
 function coachOpts(cur) { var l = Object.keys(coachSet()).sort(); return '<option value="TBD"' + (!cur || cur === 'TBD' ? ' selected' : '') + '>TBD</option>' + l.map(function (c) { return '<option' + (c === cur ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join(''); }
 function storeOpts(cur) { var l = Object.keys(storeSet()).sort(); if (cur && l.indexOf(cur) < 0) l.unshift(cur); return '<option value=""' + (!cur ? ' selected' : '') + '>— No store —</option>' + l.map(function (c) { return '<option value="' + esc(c) + '"' + (c === cur ? ' selected' : '') + '>' + esc(niceStore(c)) + '</option>'; }).join(''); }
 function addRosterList(kind) {
