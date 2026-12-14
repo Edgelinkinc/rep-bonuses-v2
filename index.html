@@ -542,7 +542,7 @@ function nowIso() { return new Date().toISOString(); }
 
 // ---------- data store (localStorage + SharePoint blobs) ----------
 var DB = {}, DB_PREFIX = 'rv3_';
-var DB_KEYS = ['acts', 'sr', 'srmeta', 'affirm', 'saleacc', 'mimacts', 'mimdeacts', 'retention', 'cbs', 'roster', 'status', 'aliases', 'plans', 'rates', 'acctiers', 'mimrates', 'settings', 'uploads', 'mimassign'];
+var DB_KEYS = ['acts', 'sr', 'srmeta', 'affirm', 'saleacc', 'mimacts', 'mimdeacts', 'retention', 'cbs', 'roster', 'status', 'aliases', 'plans', 'rates', 'acctiers', 'mimrates', 'settings', 'uploads', 'mimassign', 'invmoves', 'salesinv'];
 function dbLoad() {
   for (var i = 0; i < DB_KEYS.length; i++) { var k = DB_KEYS[i]; try { DB[k] = JSON.parse(localStorage.getItem(DB_PREFIX + k) || 'null'); } catch (e) { DB[k] = null; } }
   // activation lines are stored by month: acts:YYYY-MM
@@ -572,7 +572,7 @@ function seedDefaults() {
     var old = null; try { old = JSON.parse(localStorage.getItem('elb_ros') || 'null'); } catch (e) {}
     DB.roster = (old || []).map(function (r) { return { ntid: up(r.ntid), name: String(r.name || '').replace(/\s+/g, ' ').trim(), coach: r.coach || 'TBD', store: r.store || '' }; });
   }
-  ['sr', 'srmeta', 'affirm', 'saleacc', 'mimacts', 'mimdeacts', 'status', 'aliases', 'uploads', 'mimassign'].forEach(function (k) { if (!DB[k]) DB[k] = {}; });
+  ['sr', 'srmeta', 'affirm', 'saleacc', 'mimacts', 'mimdeacts', 'status', 'aliases', 'uploads', 'mimassign', 'invmoves', 'salesinv'].forEach(function (k) { if (!DB[k]) DB[k] = {}; });
   if (!DB.cbs) DB.cbs = [];
   if (!DB.retention) DB.retention = { asOf: '', rows: {} };
   applyRateOverrides();
@@ -797,6 +797,14 @@ function retSource(ws) {
   return ks.length ? { week: ks[ks.length - 1], own: false, f: W[ks[ks.length - 1]] } : null;
 }
 function retOf(ws, id) { var s = retSource(ws), v = s ? s.f.rows[id] : null; return (v == null || v === '') ? null : +v; }
+function invMoveFor(inv, a) { for (var k in DB.invmoves) { var m = DB.invmoves[k]; if (m.inv === inv && m.date === a.date && aliasOf(m.from) === aliasOf(a.u)) return m; } return null; }
+// finds an invoice in the loaded reports: its date, who rang it, its lines and accessories
+function invLookup(store, inv) {
+  store = up(String(store || '').trim()); inv = String(inv || '').trim(); var out = { store: store, inv: inv, lines: 0, date: '', from: '', acc: 0, prof: 0 };
+  for (var d in DB.acts) (DB.acts[d] || []).forEach(function (l) { if (String(l.inv) === inv && up(String(l.store || '').trim()) === store) { out.lines++; out.date = d; out.from = up(l.u); } });
+  var s = DB.salesinv[store + '|' + inv]; if (s) { out.acc = s.acc; out.prof = s.prof; if (!out.date) out.date = s.d; if (!out.from) out.from = s.u; }
+  return out;
+}
 function buildPeriod(ws) {
   var we = addDays(ws, 6), today = todayIso(), PM = planMap(), RM = rosterMap(), reps = {}, dates = [], d, i;
   for (i = 0; i < 7; i++) dates.push(addDays(ws, i));
@@ -814,15 +822,25 @@ function buildPeriod(ws) {
   }
   dates.forEach(function (dt) {
     (DB.acts[dt] || []).forEach(function (l) {
-      var r = rep(l.u, '', l.store, l.mkt);
+      var mv = DB.invmoves[up(String(l.store || '').trim()) + '|' + l.inv];
+      var r = rep(mv ? mv.to : l.u, '', l.store, l.mkt);
       r.lines.push({ date: dt, inv: l.inv, mobile: String(l.mob || '').slice(-4), planCode: l.pc, act: l.at, plan: l.pd, mrc: (PM[up(l.pc)] ? +PM[up(l.pc)].mrc : +l.mrc), device: l.dev || '', features: l.feats || '', cat: classify(l, PM) });
     });
     var day = DB.sr[dt] || {};
     for (var u in day) { var x = day[u], r2 = rep(u, x.name); r2.days.push({ date: dt, hours: +x.hours || 0, accSales: +x.accSales || 0, accProfit: +x.accProfit || 0 }); }
+    // accessories on a moved invoice come off the rep who rang it and go to the rep who sold it
+    for (var mk in DB.invmoves) {
+      var mv = DB.invmoves[mk]; if (mv.date !== dt || !(mv.acc || mv.prof)) continue;
+      var fr = reps[aliasOf(mv.from)], fd = fr && fr.days.filter(function (z) { return z.date === dt; })[0];
+      if (fd) { fd.accSales = Math.max(0, Math.round((fd.accSales - mv.acc) * 100) / 100); fd.accProfit = Math.max(0, Math.round((fd.accProfit - mv.prof) * 100) / 100); }
+      var to = rep(mv.to), td = to.days.filter(function (z) { return z.date === dt; })[0];
+      if (!td) { td = { date: dt, hours: 0, accSales: 0, accProfit: 0 }; to.days.push(td); }
+      td.accSales = Math.round((td.accSales + mv.acc) * 100) / 100; td.accProfit = Math.round((td.accProfit + mv.prof) * 100) / 100;
+    }
   });
   // Affirm pays monthly. An app belongs to the month its pay week ends in (11/30–12/6 counts toward December); the slip carries that month to date
   var affMo = we.slice(0, 7);
-  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && addDays(weekStart(a.date), 6).slice(0, 7) === affMo) { var acc = DB.saleacc[inv]; rep(a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
+  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && addDays(weekStart(a.date), 6).slice(0, 7) === affMo) { var acc = DB.saleacc[inv]; var amv = invMoveFor(inv, a); rep(amv ? amv.to : a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
   for (var o in DB.mimacts) {
     // only MiMs that are Active with a BAN ActDate in this pay week show on the slip
     var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
@@ -930,9 +948,13 @@ var UPLOADS = {
   } },
   sales: { name: 'Sales Detail (accessories on Affirm sales)', hint: 'Sales Report Detail CSV. Used for accessory $ on each Affirm invoice (after discounts, before tax).', parse: function (wb, file) {
     var rows = sheetRows(wb, 'prodline'), acc = {};
-    rows.forEach(function (r) { if (up(r.prodline) !== 'ACCESSORY') return; var inv = String(r.invno); acc[inv] = (acc[inv] || 0) + num(r.price); });
+    var si = {}, cut = addDays(todayIso(), -120);
+    rows.forEach(function (r) { if (up(r.prodline) !== 'ACCESSORY') return; var inv = String(r.invno); acc[inv] = (acc[inv] || 0) + num(r.price);
+      var key = up(String(r.company || '').trim()) + '|' + inv, x = si[key] || (si[key] = { u: up(r.adduser), d: parseDate(String(r.adddate || '').slice(0, 10)), acc: 0, prof: 0 }); x.acc += num(r.realprice); x.prof += num(r.profit); });
     for (var k in acc) DB.saleacc[k] = Math.round(acc[k] * 100) / 100;
-    dbSave('saleacc'); noteUpload('sales', file, Object.keys(acc).length + ' invoices'); return Object.keys(acc).length + ' invoices with accessories loaded';
+    for (var k2 in si) { si[k2].acc = Math.round(si[k2].acc * 100) / 100; si[k2].prof = Math.round(si[k2].prof * 100) / 100; DB.salesinv[k2] = si[k2]; }
+    for (var k3 in DB.salesinv) if (DB.salesinv[k3].d && DB.salesinv[k3].d < cut) delete DB.salesinv[k3];
+    dbSave('saleacc'); dbSave('salesinv'); noteUpload('sales', file, Object.keys(acc).length + ' invoices'); return Object.keys(acc).length + ' invoices with accessories loaded';
   } },
   mimact: { name: 'MiM activation report', hint: 'Keeps every order ever loaded, so later deacts can be matched back to the rep who was paid.', parse: function (wb, file) {
     var rows = sheetRows(wb, 'Employee Name'), n = 0;
@@ -981,7 +1003,7 @@ function runUpload(type) {
 var REP_VIEW_CLOSED = false;   // rep pay slips hidden while under construction; HR/Admin and coaches unaffected
 // ---------- app state ----------
 var UI = { tab: 'overview', week: null, viewRep: null, slipTab: 'pay', open: false, inv: {}, cbFilter: 'all', rosterFilter: 'Active', logFilter: 'All', coachFilter: 'all', q: '' };
-var NAV_ADMIN = [['overview', 'Payouts'], ['upload', 'Upload reports'], ['cbs', 'Chargebacks'], ['mim', 'MiM & retention'], ['mimmatch', 'Match MiM'], ['roster', 'Roster'], ['log', 'Login log'], ['rates', 'Rates & settings'], ['structure', 'Structure']];
+var NAV_ADMIN = [['overview', 'Payouts'], ['upload', 'Upload reports'], ['cbs', 'Chargebacks'], ['mim', 'MiM & retention'], ['mimmatch', 'Match MiM'], ['moves', 'Move sales'], ['roster', 'Roster'], ['log', 'Login log'], ['rates', 'Rates & settings'], ['structure', 'Structure']];
 var NAV_COACH = [['overview', 'My team'], ['structure', 'Structure']];
 
 function launchApp() {
@@ -1046,7 +1068,7 @@ function render() {
   if (role === 'rep' && REP_VIEW_CLOSED) { main.innerHTML = '<div class="card" style="max-width:560px;margin:48px auto;text-align:center;padding:40px 28px"><div style="font-size:44px">🚧</div><h2 style="margin:12px 0 8px">Under construction</h2><p class="mut">Your earnings view is being finished and will be back soon. Check back later.</p></div>'; return; }
   if (role === 'rep') return renderSlip(curRep, true);
   if (UI.viewRep) return renderSlip(UI.viewRep, false);
-  ({ overview: renderOverview, upload: renderUpload, cbs: renderCbs, mim: renderMim, mimmatch: renderMimMatch, roster: renderRoster, log: renderLog, rates: renderRates, structure: renderStructure })[UI.tab]();
+  ({ overview: renderOverview, upload: renderUpload, cbs: renderCbs, mim: renderMim, mimmatch: renderMimMatch, moves: renderMoves, roster: renderRoster, log: renderLog, rates: renderRates, structure: renderStructure })[UI.tab]();
 }
 function tabBtn(k, label, on, js) { return '<button class="tab' + (on ? ' on' : '') + '" onclick="' + js + '">' + esc(label) + '</button>'; }
 function weekPicker() {
@@ -1361,6 +1383,33 @@ function saveRates() {
   ['rates', 'acctiers', 'mimrates', 'plans', 'settings'].forEach(function (k) { dbSave(k); });
   applyRateOverrides(); audit('Rates & settings', 'Saved rates, tiers, MiM periods, plan list and settings'); toast('Saved.'); render();
 }
+
+// ---------- move a sale to the rep who actually sold it (rep rang it on someone else's login) ----------
+function renderMoves() {
+  var RM = rosterMap(), ro = role !== 'admin' ? ' disabled' : '';
+  var opts = DB.roster.slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (r) { return '<option value="' + esc(up(r.ntid) + ' · ' + r.name + (r.store ? ' · ' + niceStore(r.store) : '')) + '">'; }).join('');
+  var h = head('Move sales', 'When a rep rings a sale on someone else\'s login, move the invoice to the rep who sold it. Its lines, accessories and Affirm go to that rep and come off the rep whose login was used. Moves stay in place when reports are loaded again.', '');
+  h += '<datalist id="replist">' + opts + '</datalist>';
+  if (role === 'admin') h += '<div class="card"><h3>Move an invoice</h3><div class="bar"><label class="mut">Store <select id="mv-store">' + Object.keys(storeSet()).filter(function (s) { return s !== 'OFFICE'; }).sort().map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') + '</select></label><label class="mut">Invoice # <input id="mv-inv" style="width:110px"></label><label class="mut">Sold by <input id="mv-to" list="replist" placeholder="Type a name or NTID" style="min-width:240px"></label><button class="btn" onclick="moveInv()">Move</button></div><p class="mut sm">Invoice numbers repeat between stores, so pick the store the sale was rung in.</p></div>';
+  var list = Object.keys(DB.invmoves).map(function (k) { return DB.invmoves[k]; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  h += '<div class="card"><h3>Moved invoices</h3><div class="tw"><table class="tbl"><tr><th>Sale date</th><th>Store</th><th>Invoice</th><th>Rung by</th><th>Moved to</th><th class="r">Lines</th><th class="r">Accessories</th><th>Moved by</th><th></th></tr>';
+  list.forEach(function (m) { var f = RM[aliasOf(m.from)] || {}, t = RM[up(m.to)] || {}; h += '<tr><td>' + dayLabel(m.date) + '</td><td>' + esc(niceStore(m.store)) + '</td><td>' + esc(m.inv) + '</td><td>' + esc(f.name || m.from) + ' · ' + esc(m.from) + '</td><td><b>' + esc(t.name || m.to) + '</b> · ' + esc(m.to) + '</td><td class="r">' + m.lines + '</td><td class="r">' + (m.acc ? money(m.acc) + ' <span class="mut sm">(' + money(m.prof) + ' profit)</span>' : '—') + '</td><td class="sm">' + esc(m.by || '') + '<div class="mut">' + esc(m.at ? new Date(m.at).toLocaleString() : '') + '</div></td><td>' + (ro ? '' : '<button class="btn ghost sm" onclick="unmoveInv(\'' + esc(m.store + '|' + m.inv) + '\')">Undo</button>') + '</td></tr>'; });
+  if (!list.length) h += '<tr><td colspan="9" class="empty">No invoices moved.</td></tr>';
+  h += '</table></div></div>';
+  html(h);
+}
+function moveInv() {
+  var store = $('mv-store').value, inv = $('mv-inv').value.trim(), to = up(($('mv-to').value.split('·')[0] || '').trim());
+  if (!inv) { toast('Enter the invoice number.'); return; }
+  if (!rosterMap()[to]) { toast('Pick the rep who sold it from the list.'); return; }
+  var L = invLookup(store, inv);
+  if (!L.date) { toast('Invoice ' + inv + ' at ' + niceStore(store) + ' isn\'t in the loaded reports.'); return; }
+  if (aliasOf(L.from) === to) { toast('Invoice ' + inv + ' is already under ' + rosterMap()[to].name + '.'); return; }
+  DB.invmoves[L.store + '|' + inv] = { store: L.store, inv: inv, date: L.date, from: L.from, to: to, lines: L.lines, acc: L.acc, prof: L.prof, by: whoAmI(), at: nowIso() };
+  dbSave('invmoves', null, 'Invoice ' + inv + ' (' + L.store + ') moved from ' + L.from + ' to ' + to);
+  toast('Invoice ' + inv + ' moved to ' + rosterMap()[to].name + ': ' + plural(L.lines, 'line') + (L.acc ? ', ' + money(L.acc) + ' accessories' : '') + '.'); render();
+}
+function unmoveInv(k) { var m = DB.invmoves[k]; delete DB.invmoves[k]; dbSave('invmoves', null, 'Invoice move undone: ' + k + (m ? ' (back to ' + m.from + ')' : '')); render(); }
 
 function showLF(w) { ['rep', 'coach', 'admin'].forEach(function (k) { $(k + '-lf').style.display = k === w ? 'flex' : 'none'; }); }
 ['r-ntid', 'r-first', 'r-last'].forEach(function (i) { $(i).addEventListener('keydown', function (e) { if (e.key === 'Enter') repLogin(); }); });
