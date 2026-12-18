@@ -820,6 +820,9 @@ function buildPeriod(ws) {
     if (mkt && !r.market) r.market = mkt;
     return r;
   }
+  // accessories are paid invoice by invoice from the Sales Detail; a week with no Sales Detail loaded uses the Stack Rank totals
+  var invByDay = {}, invMode = false;
+  for (var sk in DB.salesinv) { var sv = DB.salesinv[sk]; if (sv.d >= ws && sv.d <= we) { invMode = true; (invByDay[sv.d] = invByDay[sv.d] || []).push({ key: sk, s: sv }); } }
   dates.forEach(function (dt) {
     (DB.acts[dt] || []).forEach(function (l) {
       var mv = DB.invmoves[up(String(l.store || '').trim()) + '|' + l.inv];
@@ -828,6 +831,16 @@ function buildPeriod(ws) {
     });
     var day = DB.sr[dt] || {};
     for (var u in day) { var x = day[u], r2 = rep(u, x.name); r2.days.push({ date: dt, hours: +x.hours || 0, accSales: +x.accSales || 0, accProfit: +x.accProfit || 0 }); }
+    if (invMode) {
+      for (var rid in reps) reps[rid].days.forEach(function (z) { if (z.date === dt) { z.accSales = 0; z.accProfit = 0; z.accInv = []; } });
+      (invByDay[dt] || []).forEach(function (e) {
+        var mv2 = DB.invmoves[e.key], owner = rep(mv2 ? mv2.to : e.s.u), od = owner.days.filter(function (z) { return z.date === dt; })[0];
+        if (!od) { od = { date: dt, hours: 0, accSales: 0, accProfit: 0, accInv: [] }; owner.days.push(od); }
+        od.accSales = Math.round((od.accSales + e.s.acc) * 100) / 100; od.accProfit = Math.round((od.accProfit + e.s.prof) * 100) / 100;
+        od.accInv.push({ inv: e.key.split('|')[1], acc: e.s.acc, prof: e.s.prof, moved: !!mv2 });
+      });
+      return;
+    }
     // accessories on a moved invoice come off the rep who rang it and go to the rep who sold it
     for (var mk in DB.invmoves) {
       var mv = DB.invmoves[mk]; if (mv.date !== dt || !(mv.acc || mv.prof)) continue;
@@ -946,14 +959,14 @@ var UPLOADS = {
     });
     dbSave('affirm'); noteUpload('fin', file, n + ' Affirm apps'); return n + ' Affirm (type A) apps loaded';
   } },
-  sales: { name: 'Sales Detail (accessories on Affirm sales)', hint: 'Sales Report Detail CSV. Used for accessory $ on each Affirm invoice (after discounts, before tax).', parse: function (wb, file) {
+  sales: { name: 'Sales Detail (accessories by invoice)', hint: 'Sales Report Detail CSV. Accessory pay is figured from this report invoice by invoice (list price × qty and profit, the same numbers the Stack Rank totals). Also gives the accessory $ on each Affirm invoice. Weeks without a Sales Detail loaded fall back to the Stack Rank totals.', parse: function (wb, file) {
     var rows = sheetRows(wb, 'prodline'), acc = {};
     var si = {}, cut = addDays(todayIso(), -120);
     rows.forEach(function (r) { if (up(r.prodline) !== 'ACCESSORY') return; var inv = String(r.invno); acc[inv] = (acc[inv] || 0) + num(r.price);
-      var key = up(String(r.company || '').trim()) + '|' + inv, x = si[key] || (si[key] = { u: up(r.adduser), d: parseDate(String(r.adddate || '').slice(0, 10)), acc: 0, prof: 0 }); x.acc += num(r.realprice); x.prof += num(r.profit); });
+      var key = up(String(r.company || '').trim()) + '|' + inv, x = si[key] || (si[key] = { u: up(r.adduser), d: parseDate(typeof r.adddate === 'string' ? r.adddate.slice(0, 10) : r.adddate), acc: 0, prof: 0 }); x.acc += num(r.price) * (num(r.qty) || 1); x.prof += num(r.profit); });
     for (var k in acc) DB.saleacc[k] = Math.round(acc[k] * 100) / 100;
     for (var k2 in si) { si[k2].acc = Math.round(si[k2].acc * 100) / 100; si[k2].prof = Math.round(si[k2].prof * 100) / 100; DB.salesinv[k2] = si[k2]; }
-    for (var k3 in DB.salesinv) if (DB.salesinv[k3].d && DB.salesinv[k3].d < cut) delete DB.salesinv[k3];
+    for (var k3 in DB.salesinv) if (!DB.salesinv[k3].d || DB.salesinv[k3].d < cut) delete DB.salesinv[k3];
     dbSave('saleacc'); dbSave('salesinv'); noteUpload('sales', file, Object.keys(acc).length + ' invoices'); return Object.keys(acc).length + ' invoices with accessories loaded';
   } },
   mimact: { name: 'MiM activation report', hint: 'Keeps every order ever loaded, so later deacts can be matched back to the rep who was paid.', parse: function (wb, file) {
@@ -1393,7 +1406,7 @@ function renderMoves() {
   if (role === 'admin') h += '<div class="card"><h3>Move an invoice</h3><div class="bar"><label class="mut">Store <select id="mv-store">' + Object.keys(storeSet()).filter(function (s) { return s !== 'OFFICE'; }).sort().map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') + '</select></label><label class="mut">Invoice # <input id="mv-inv" style="width:110px"></label><label class="mut">Sold by <input id="mv-to" list="replist" placeholder="Type a name or NTID" style="min-width:240px"></label><button class="btn" onclick="moveInv()">Move</button></div><p class="mut sm">Invoice numbers repeat between stores, so pick the store the sale was rung in.</p></div>';
   var list = Object.keys(DB.invmoves).map(function (k) { return DB.invmoves[k]; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
   h += '<div class="card"><h3>Moved invoices</h3><div class="tw"><table class="tbl"><tr><th>Sale date</th><th>Store</th><th>Invoice</th><th>Rung by</th><th>Moved to</th><th class="r">Lines</th><th class="r">Accessories</th><th>Moved by</th><th></th></tr>';
-  list.forEach(function (m) { var f = RM[aliasOf(m.from)] || {}, t = RM[up(m.to)] || {}; h += '<tr><td>' + dayLabel(m.date) + '</td><td>' + esc(niceStore(m.store)) + '</td><td>' + esc(m.inv) + '</td><td>' + esc(f.name || m.from) + ' · ' + esc(m.from) + '</td><td><b>' + esc(t.name || m.to) + '</b> · ' + esc(m.to) + '</td><td class="r">' + m.lines + '</td><td class="r">' + (m.acc ? money(m.acc) + ' <span class="mut sm">(' + money(m.prof) + ' profit)</span>' : '—') + '</td><td class="sm">' + esc(m.by || '') + '<div class="mut">' + esc(m.at ? new Date(m.at).toLocaleString() : '') + '</div></td><td>' + (ro ? '' : '<button class="btn ghost sm" onclick="unmoveInv(\'' + esc(m.store + '|' + m.inv) + '\')">Undo</button>') + '</td></tr>'; });
+  list.forEach(function (m) { var f = RM[aliasOf(m.from)] || {}, t = RM[up(m.to)] || {}; h += '<tr><td>' + dayLabel(m.date) + '</td><td>' + esc(niceStore(m.store)) + '</td><td>' + esc(m.inv) + '</td><td>' + esc(f.name || m.from) + ' · ' + esc(m.from) + '</td><td><b>' + esc(t.name || m.to) + '</b> · ' + esc(m.to) + '</td><td class="r">' + m.lines + '</td><td class="r">' + (function () { var si = DB.salesinv[m.store + '|' + m.inv] || m; return si.acc ? money(si.acc) + ' <span class="mut sm">(' + money(si.prof) + ' profit)</span>' : '—'; })() + '</td><td class="sm">' + esc(m.by || '') + '<div class="mut">' + esc(m.at ? new Date(m.at).toLocaleString() : '') + '</div></td><td>' + (ro ? '' : '<button class="btn ghost sm" onclick="unmoveInv(\'' + esc(m.store + '|' + m.inv) + '\')">Undo</button>') + '</td></tr>'; });
   if (!list.length) h += '<tr><td colspan="9" class="empty">No invoices moved.</td></tr>';
   h += '</table></div></div>';
   html(h);
