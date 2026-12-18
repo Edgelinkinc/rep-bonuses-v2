@@ -1097,16 +1097,40 @@ function renderSlip(ntid, isRep) {
   var v = slipVals(data, ntid);
   var la = DB.uploads.act; v.liveText = la ? 'Live · updated ' + new Date(la.at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' · refreshes every 1–2 hrs' : 'Waiting for the first sales pull';
   v.onPay = UI.slipTab === 'pay' || !isRep; v.onStructure = isRep && UI.slipTab === 'structure';
+  var xa = !!UI.expandAll; if (xa) UI.open = true;
   v.expanded = UI.open; v.toggleLabel = UI.open ? 'Hide details ▲' : 'Show details ▼';
   v.toggle = function () { UI.open = !UI.open; render(); };
-  v.cats = v.cats.map(function (k) { var o = !!UI.inv[k.key]; k.open = o; k.arrow = o ? '▾' : '▸'; k.toggle = function () { UI.inv[k.key] = !o; render(); }; return k; });
-  v.groups = v.groups.map(function (g) { var o = !!UI.inv[g.inv]; g.open = o; g.arrow = o ? '▾' : '▸'; g.hint = o ? 'Tap to hide lines' : 'Tap to see each line'; g.toggle = function (e) { if (e) e.stopPropagation(); UI.inv[g.inv] = !o; render(); }; return g; });
+  v.cats = v.cats.map(function (k) { var o = xa || !!UI.inv[k.key]; k.open = o; k.arrow = o ? '▾' : '▸'; k.toggle = function () { UI.inv[k.key] = !o; render(); }; return k; });
+  v.groups = v.groups.map(function (g) { var o = xa || !!UI.inv[g.inv]; g.open = o; g.arrow = o ? '▾' : '▸'; g.hint = o ? 'Tap to hide lines' : 'Tap to see each line'; g.toggle = function (e) { if (e) e.stopPropagation(); UI.inv[g.inv] = !o; render(); }; return g; });
   var top = document.createElement('div'); top.className = 'slip-top';
-  top.innerHTML = (isRep ? '' : '<button class="btn ghost" onclick="UI.viewRep=null;render()">← Back</button> <b>' + esc(v.name) + ' · ' + esc(ntid) + '</b>') + weekPicker();
+  top.innerHTML = (isRep ? '' : '<button class="btn ghost" onclick="UI.viewRep=null;render()">← Back</button> <b>' + esc(v.name) + ' · ' + esc(ntid) + '</b>') + weekPicker() + (!isRep && role === 'admin' ? ' <button class="btn" onclick="exportSlipPdf(\'' + esc(ntid) + '\')">⬇ Download slip (PDF)</button>' : '');
   $('main').appendChild(top);
   $('main').appendChild(tplRender('slip', v));
 }
 function renderStructure() { var v = { onPay: false, onStructure: true }; $('main').appendChild(tplRender('slip', v)); }
+
+// admin: download one rep's bonus slip for the selected pay week as a PDF, every section expanded
+function loadPdfLib(cb) {
+  if (window.html2pdf) return cb();
+  var sc = document.createElement('script'); sc.src = 'vendor/html2pdf.bundle.min.js'; sc.onload = cb; sc.onerror = function () { toast('Couldn\'t load the PDF tool. Check your connection and try again.'); }; document.head.appendChild(sc);
+}
+function exportSlipPdf(ntid) {
+  toast('Building the PDF…');
+  loadPdfLib(function () {
+    var keep = { open: UI.open, inv: UI.inv }; UI.expandAll = true; render();
+    var name = (rosterMap()[ntid] || {}).name || ntid;
+    var box = document.createElement('div'); box.style.cssText = 'background:#fff;padding:4px 0';
+    box.innerHTML = '<div style="font:700 16px Arial;color:#2D1B33;margin:0 0 4px">EdgeLink bonus slip · ' + esc(name) + ' · ' + esc(ntid) + '</div><div style="font:12px Arial;color:#6B5E70;margin:0 0 10px">Pay week ' + esc(weekLabel(UI.week, addDays(UI.week, 6))) + ' · exported ' + esc(new Date().toLocaleString()) + '</div>';
+    var body = document.createElement('div'); body.style.cssText = 'display:flex;flex-direction:column;gap:14px';
+    var after = false; Array.prototype.forEach.call($('main').childNodes, function (n) { if (n.nodeType !== 1) return; if (n.className === 'slip-top') { after = true; return; } if (after) body.appendChild(n.cloneNode(true)); });
+    box.appendChild(body);
+    UI.expandAll = false; UI.open = keep.open; UI.inv = keep.inv; render();
+    var holder = document.createElement('div'); holder.style.cssText = 'position:absolute;left:0;top:0;width:740px;background:#fff;z-index:-1'; holder.appendChild(box); document.body.appendChild(holder); var sy = window.scrollY; window.scrollTo(0, 0);
+    var file = 'Bonus_Slip_' + String(name).replace(/[^A-Za-z0-9]+/g, '_') + '_' + ntid + '_' + UI.week + '.pdf';
+    html2pdf().set({ margin: [8, 8, 10, 8], filename: file, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['.card', 'tr', '.cat', 'details'] } })
+      .from(box).save().then(function () { document.body.removeChild(holder); window.scrollTo(0, sy); audit('Slip PDF', ntid + ' · ' + UI.week); toast('Slip downloaded.'); }, function () { document.body.removeChild(holder); window.scrollTo(0, sy); toast('PDF failed. Try again.'); });
+  });
+}
 
 // ---------- HR / Admin / Coach screens ----------
 function html(s) { var d = document.createElement('div'); d.innerHTML = s; $('main').appendChild(d); return d; }
