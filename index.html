@@ -745,7 +745,8 @@ function classify(l, PM) {
   }
   return (q ? 'NL FEAT ' : 'NL NOFEAT ') + bucket(mrc);
 }
-function mimRateOn(d) { for (var i = 0; i < DB.mimrates.length; i++) { var r = DB.mimrates[i]; if (r.start <= d && d <= r.end) return r; } return { name: 'No MiM rate set', weekly: 0, arcade: 0, bonus: 0 }; }
+// if two spiff periods overlap, the one that started most recently wins
+function mimRateOn(d) { var best = null; for (var i = 0; i < DB.mimrates.length; i++) { var r = DB.mimrates[i]; if (r.start <= d && d <= r.end && (!best || r.start >= best.start)) best = r; } if (best) return best; return { name: 'No MiM rate set', weekly: 0, arcade: 0, bonus: 0 }; }
 function aliasOf(u) { u = up(u); return DB.aliases[u] || u; }
 // MiM order → rep: HR match wins, otherwise the NTID on the MiM report (through RTBDI ID links)
 function mimDay(m) { return m.banact || m.date; }   // MiM pays in the week of its BAN ActDate
