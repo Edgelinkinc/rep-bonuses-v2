@@ -827,7 +827,7 @@ function buildPeriod(ws) {
     (DB.acts[dt] || []).forEach(function (l) {
       var mv = DB.invmoves[up(String(l.store || '').trim()) + '|' + l.inv];
       var r = rep(mv ? mv.to : l.u, '', l.store, l.mkt);
-      r.lines.push({ date: dt, inv: l.inv, mobile: String(l.mob || '').slice(-4), planCode: l.pc, act: l.at, plan: l.pd, mrc: (PM[up(l.pc)] ? +PM[up(l.pc)].mrc : +l.mrc), device: l.dev || '', features: l.feats || '', cat: classify(l, PM) });
+      r.lines.push({ date: dt, store: up(String(l.store || '').trim()), inv: l.inv, mobile: String(l.mob || '').slice(-4), planCode: l.pc, act: l.at, plan: l.pd, mrc: (PM[up(l.pc)] ? +PM[up(l.pc)].mrc : +l.mrc), device: l.dev || '', features: l.feats || '', cat: classify(l, PM) });
     });
     var day = DB.sr[dt] || {};
     for (var u in day) { var x = day[u], r2 = rep(u, x.name); r2.days.push({ date: dt, hours: +x.hours || 0, accSales: +x.accSales || 0, accProfit: +x.accProfit || 0 }); }
@@ -837,7 +837,7 @@ function buildPeriod(ws) {
         var mv2 = DB.invmoves[e.key], owner = rep(mv2 ? mv2.to : e.s.u), od = owner.days.filter(function (z) { return z.date === dt; })[0];
         if (!od) { od = { date: dt, hours: 0, accSales: 0, accProfit: 0, accInv: [] }; owner.days.push(od); }
         od.accSales = Math.round((od.accSales + e.s.acc) * 100) / 100; od.accProfit = Math.round((od.accProfit + e.s.prof) * 100) / 100;
-        od.accInv.push({ inv: e.key.split('|')[1], acc: e.s.acc, prof: e.s.prof, moved: !!mv2 });
+        od.accInv.push({ store: e.key.split('|')[0], inv: e.key.split('|')[1], acc: e.s.acc, prof: e.s.prof, moved: !!mv2 });
       });
       return;
     }
@@ -853,11 +853,11 @@ function buildPeriod(ws) {
   });
   // Affirm pays monthly. An app belongs to the month its pay week ends in (11/30–12/6 counts toward December); the slip carries that month to date
   var affMo = we.slice(0, 7);
-  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && addDays(weekStart(a.date), 6).slice(0, 7) === affMo) { var acc = DB.saleacc[inv]; var amv = invMoveFor(inv, a); rep(amv ? amv.to : a.u).affirm.push({ inv: inv, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
+  for (var inv in DB.affirm) { var a = DB.affirm[inv]; if (a.date <= we && addDays(weekStart(a.date), 6).slice(0, 7) === affMo) { var acc = DB.saleacc[inv]; var amv = invMoveFor(inv, a); rep(amv ? amv.to : a.u).affirm.push({ inv: inv, store: a.store || '', u: a.u, date: a.date, invAmt: a.invAmt, financed: a.financed, acc: acc == null ? 0 : acc, accMissing: acc == null }); } }
   for (var o in DB.mimacts) {
     // only MiMs that are Active with a BAN ActDate in this pay week show on the slip
     var m = DB.mimacts[o], md = mimDay(m); if (m.status !== 'Active' || md < ws || md > we || mimUnmatched(o, m)) continue;
-    var rt = mimRateOn(md); rep(mimNtid(o, m)).mim.push({ date: md, order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus });
+    var rt = mimRateOn(md); rep(mimNtid(o, m)).mim.push({ date: md, store: up(String(m.store || '').trim()), order: o, last4: m.last4, lines: m.lines, spiff: rt.name, weekly: +rt.weekly, arcade: +rt.arcade, accBonus: +rt.bonus });
   }
   mimDeactMatches().forEach(function (x) { if (x.match && x.chargeOn >= ws && x.chargeOn <= we) rep(x.match.ntid).chargebacks.push({ key: 'mim:' + x.key, kind: 'MiM deact', amount: x.amount, date: x.chargeOn, inv: x.match.order === 'assigned by HR' ? 'MiM' : 'Order ' + x.match.order, tag: 'BAN ••' + x.last4, what: plural(x.lines, 'line') + ' canceled ' + dayLabel(x.cancel) + ' (BAN activated ' + dayLabel(x.banact) + ') · ' + (x.result || '') }); });
   DB.cbs.forEach(function (c) { if (c.date >= ws && c.date <= we && c.ntid) rep(c.ntid).chargebacks.push({ key: 'cb:' + c.id, kind: 'Chargeback', amount: +c.amount, what: (c.reason || 'Chargeback') + (c.source && c.source !== 'manual' ? ' · from ' + c.source : ' · added by HR'), date: c.date, id: c.id, inv: c.inv || '', tag: c.mobile ? 'Mobile ' + c.mobile : '' }); });
@@ -955,7 +955,7 @@ var UPLOADS = {
     rows.forEach(function (r) {
       var t = up(col(r, ['financetype'])); if (t !== 'A') return;
       var inv = String(col(r, ['invno'])); var raw = col(r, ['adddate']); var d = typeof raw === 'string' && /T/.test(raw) ? iso(new Date(raw)) : parseDate(raw);
-      DB.affirm[inv] = { u: up(col(r, ['username'])), date: d, invAmt: num(col(r, ['invamount'])), financed: num(col(r, ['financedpaid'])) }; n++;
+      DB.affirm[inv] = { u: up(col(r, ['username'])), store: up(String(col(r, ['company']) || '').trim()), date: d, invAmt: num(col(r, ['invamount'])), financed: num(col(r, ['financedpaid'])) }; n++;
     });
     dbSave('affirm'); noteUpload('fin', file, n + ' Affirm apps'); return n + ' Affirm (type A) apps loaded';
   } },
@@ -1151,7 +1151,7 @@ function renderOverview() {
   var t = { w: 0, a: 0, m: 0, ret: 0, cb: 0, mim: 0 }; rows.forEach(function (x) { t.w += x.c.weekly; t.a += x.c.arcade; t.m += x.c.monthly; t.ret += x.c.retCut; t.cb += x.c.chargebacks; t.mim += x.c.mimWeekly; });
   var coaches = {}; P.rows.forEach(function (x) { coaches[x.r.coach] = 1; });
   var h = head(role === 'coach' ? 'My team' : 'Payouts', P.data.period.label + ' · Every number is calculated from the loaded reports and the rate tables. Click a rep to open their slip.',
-    weekPicker() + (role === 'admin' ? ' <button class="btn" onclick="exportPayroll()">Export payroll (Excel)</button>' : ''));
+    weekPicker() + (role === 'admin' ? ' <button class="btn" onclick="exportPayroll()">Export payroll (Excel)</button> <button class="btn ghost" onclick="exportStoreWeek()">Bonus by store (P&amp;L)</button> <label class="wk">Month <select id="pl-month">' + monthOptions() + '</select></label> <button class="btn ghost" onclick="exportStoreMonth()">Month-end by store</button>' : ''));
   var NR = role === 'admin' ? newReps() : [];
   if (NR.length) h += '<div class="card" style="border-color:#F0B37E;background:#FFF7ED"><b style="color:#9A3412">⚑ ' + plural(NR.length, 'new rep') + ' in RTBDI ' + (NR.length === 1 ? 'isn\'t' : 'aren\'t') + ' on the roster</b> · ' + esc(NR.slice(0, 6).map(function (r) { return (r.name || r.ntid) + ' (' + r.ntid + ')'; }).join(', ')) + (NR.length > 6 ? '…' : '') + '. They can\'t sign in and have no coach or store. <button class="btn sm" onclick="UI.tab=\'roster\';render()">Review on Roster</button></div>';
   h += '<div class="kpis">' + card('Reps', rows.length) + card('EdgeLink weekly', money(t.w), 'paid weekly') + card('Arcade', money(t.a), 'paid upfront by Arcade') + card('MiM weekly', money(t.mim)) + card('Retention held back', money(t.ret), 'under ' + Math.round(RATES['RETENTION MIN'] * 100) + '%', t.ret ? 'color:#9A3412' : '') + card('Chargebacks', money(t.cb), '', t.cb ? 'color:#9A3412' : '') + card('Affirm (monthly)', money(t.m)) + '</div>';
@@ -1447,6 +1447,128 @@ function moveInv() {
   toast('Invoice ' + inv + ' moved to ' + rosterMap()[to].name + ': ' + plural(L.lines, 'line') + (L.acc ? ', ' + money(L.acc) + ' accessories' : '') + '.'); render();
 }
 function unmoveInv(k) { var m = DB.invmoves[k]; delete DB.invmoves[k]; dbSave('invmoves', null, 'Invoice move undone: ' + k + (m ? ' (back to ' + m.from + ')' : '')); render(); }
+
+// ---------- bonus by store (P&L): where each dollar of bonus was earned ----------
+function storeKey(s) { return up(String(s || '').trim()); }
+// store a sale was rung at, found from the rep's own activations or accessory invoices
+function storeOfInv(ntid, inv) {
+  inv = String(inv || '').replace(/^Order\s+/i, '').trim(); if (!inv) return '';
+  for (var d in DB.acts) { var L = DB.acts[d] || []; for (var i = 0; i < L.length; i++) if (String(L[i].inv) === inv && aliasOf(L[i].u) === ntid) return storeKey(L[i].store); }
+  if (DB.mimacts[inv]) return storeKey(DB.mimacts[inv].store);
+  for (var k in DB.salesinv) if (k.split('|')[1] === inv && aliasOf(DB.salesinv[k].u) === ntid) return k.split('|')[0];
+  return '';
+}
+// MiM report names stores by dealer code + address; learn which activation store each one is from reps' sales that day
+var MIM_STORE_MAP = null;
+function mimStoreMap() {
+  if (MIM_STORE_MAP) return MIM_STORE_MAP;
+  var votes = {};
+  for (var o in DB.mimacts) { var m = DB.mimacts[o], ms = storeKey(m.store), d = m.banact || m.date; if (!ms || !m.ntid || !d) continue;
+    (DB.acts[d] || []).forEach(function (l) { if (aliasOf(l.u) === aliasOf(m.ntid)) { var v = votes[ms] || (votes[ms] = {}), st = storeKey(l.store); v[st] = (v[st] || 0) + 1; } }); }
+  MIM_STORE_MAP = {}; for (var k in votes) { var best = '', n = 0; for (var st in votes[k]) if (votes[k][st] > n) { n = votes[k][st]; best = st; } MIM_STORE_MAP[k] = best; }
+  return MIM_STORE_MAP;
+}
+function mimStore(m, ntid) {
+  var ms = storeKey(m.store), map = mimStoreMap(); if (map[ms]) return map[ms];
+  var L = DB.acts[m.date] || []; for (var i = 0; i < L.length; i++) if (aliasOf(L[i].u) === ntid) return storeKey(L[i].store);
+  return '';
+}
+function storeAlloc(ws) {
+  MIM_STORE_MAP = null; var data = buildPeriod(ws), out = [];
+  data.reps.forEach(function (r) {
+    var c = computeRep(r), home = storeKey(r.homeStore || r.store || (rosterMap()[r.ntid] || {}).store) || 'NO STORE', S = {};
+    var g = function (st) { st = storeKey(st) || home; return S[st] || (S[st] = { lines: 0, mrc: 0, mim: 0, accProf: 0, acc: 0, ret: 0, cb: 0, arcade: 0 }); };
+    r.lines.forEach(function (l, i) { var x = c.lines[i], b = g(l.store); if (x.arc) b.arcade += x.payNum; else b.lines += x.payNum; if (/^(NL |BYOD )/.test(l.cat) || l.cat === 'FREELINE') b.mrc += x.payNum; });
+    r.mim.forEach(function (m) { var n = m.lines || 1, b = g(mimStore(m, r.ntid)); b.mim += n * (m.weekly != null ? m.weekly : RATES['MIM']); b.arcade += n * (m.arcade != null ? m.arcade : RATES['MIM ARCADE']) + (m.acc >= RATES['MIM ACC MIN'] ? (m.accBonus != null ? m.accBonus : RATES['MIM ACC BONUS']) : 0); });
+    var anyInv = false; r.days.forEach(function (d) { (d.accInv || []).forEach(function (i) { anyInv = true; g(i.store).accProf += i.prof; }); });
+    if (!anyInv && c.accProfit) g(home).accProf += c.accProfit;
+    var stores = Object.keys(S); if (!stores.length && (c.weekly || c.chargebacks)) { g(home); stores = [home]; }
+    stores.forEach(function (st) { S[st].acc = Math.round(S[st].accProf * c.tierPct * 100) / 100; });
+    if (c.retCut) { var mt = 0; stores.forEach(function (st) { mt += S[st].mrc; }); stores.forEach(function (st) { S[st].ret = mt ? c.retCut * S[st].mrc / mt : 0; }); }
+    (c.cbItems || []).forEach(function (i) { if (i.taken > 0) g(storeOfInv(r.ntid, i.inv)).cb += i.taken; });
+    stores = Object.keys(S);
+    stores.forEach(function (st) { var b = S[st]; ['lines', 'mim', 'acc', 'ret', 'cb', 'arcade'].forEach(function (k) { b[k] = Math.round(b[k] * 100) / 100; }); b.weekly = Math.round((b.lines + b.mim + b.acc - b.ret - b.cb) * 100) / 100; });
+    // rounding: the rep's store rows always add up to their payroll total
+    var big = stores.sort(function (a, b) { return S[b].weekly - S[a].weekly; })[0];
+    if (big) { var tw = stores.reduce(function (a, st) { return a + S[st].weekly; }, 0), dw = Math.round((c.weekly - tw) * 100) / 100; S[big].acc = Math.round((S[big].acc + dw) * 100) / 100; S[big].weekly = Math.round((S[big].weekly + dw) * 100) / 100;
+      var ta = stores.reduce(function (a, st) { return a + S[st].arcade; }, 0), da = Math.round((c.arcade - ta) * 100) / 100; S[big].arcade = Math.round((S[big].arcade + da) * 100) / 100; }
+    stores.forEach(function (st) { var b = S[st]; if (!(b.lines || b.mim || b.acc || b.ret || b.cb || b.arcade || b.weekly)) return; out.push({ week: ws, ntid: r.ntid, name: r.name, home: home, store: st, lines: b.lines, mim: b.mim, acc: b.acc, ret: b.ret, cb: b.cb, weekly: b.weekly, arcade: b.arcade, aff: 0 }); });
+  });
+  return out;
+}
+// Affirm pay for a month, by the store each app was written at (apps count toward the month their pay week ends in)
+function affirmByStore(month) {
+  var out = [];
+  for (var inv in DB.affirm) {
+    var a = DB.affirm[inv]; if (addDays(weekStart(a.date), 6).slice(0, 7) !== month) continue;
+    var mv = invMoveFor(inv, a), who = aliasOf(mv ? mv.to : a.u), acc = DB.saleacc[inv] || 0, ro = rosterMap()[who] || {};
+    var st = storeKey(a.store) || storeOfInv(aliasOf(a.u), inv) || storeKey(ro.store) || 'NO STORE';
+    out.push({ ntid: who, name: ro.name || who, home: storeKey(ro.store), store: st, aff: acc >= RATES['AFFIRM MIN'] ? RATES['AFFIRM HI'] : RATES['AFFIRM LO'] });
+  }
+  return out;
+}
+function plSheet(title, note, H, rows, moneyFrom, totalLabel) {
+  var aoa = [[title], [note], [], H].concat(rows), first = 4, last = aoa.length - 1, L = function (c) { return XLSX.utils.encode_col(c); };
+  var tot = [totalLabel]; for (var c = 1; c < H.length; c++) tot.push(c >= moneyFrom ? { f: 'SUM(' + L(c) + (first + 1) + ':' + L(c) + (last + 1) + ')' } : '');
+  aoa.push(tot);
+  var ws = XLSX.utils.aoa_to_sheet(aoa), thin = { style: 'thin', color: { rgb: 'E4DCE7' } }, border = { top: thin, bottom: thin, left: thin, right: thin };
+  var MONEY = '$#,##0.00;[Red]-$#,##0.00;"-"', KEY = H.indexOf('EdgeLink weekly');
+  for (var r = 0; r < aoa.length; r++) for (c = 0; c < H.length; c++) {
+    var ref = L(c) + (r + 1), cell = ws[ref]; if (!cell) cell = ws[ref] = { t: 's', v: '' };
+    var st = { font: { name: 'Arial', sz: 10 } };
+    if (r === 0) st = { font: { name: 'Arial', sz: 14, bold: true, color: { rgb: 'E20074' } } };
+    else if (r === 1) st = { font: { name: 'Arial', sz: 9, italic: true, color: { rgb: '6B5E70' } } };
+    else if (r === 3) st = { font: { name: 'Arial', sz: 10, bold: true, color: { rgb: c === KEY ? '1C1420' : 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: c === KEY ? 'FFF200' : 'E20074' } }, alignment: { wrapText: true, vertical: 'center', horizontal: 'center' }, border: border };
+    else if (r >= first) {
+      var isTot = r === aoa.length - 1;
+      st = { font: { name: 'Arial', sz: 10, bold: isTot || c === KEY }, border: border };
+      if (c === KEY) st.fill = { patternType: 'solid', fgColor: { rgb: 'FFF200' } };
+      if (isTot) { st.fill = { patternType: 'solid', fgColor: { rgb: c === KEY ? 'FFF200' : '5B1F6E' } }; st.font.color = { rgb: c === KEY ? '1C1420' : 'FFFFFF' }; }
+      if (c >= moneyFrom) st.numFmt = MONEY;
+    }
+    cell.s = st;
+  }
+  ws['!cols'] = H.map(function (h, i) { return { wch: i < moneyFrom ? (/Store/.test(h) ? 24 : /Rep|Week/.test(h) ? 20 : 11) : 14 }; });
+  ws['!rows'] = [{ hpt: 22 }, {}, {}, { hpt: 34 }];
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: H.length - 1 } }];
+  ws['!autofilter'] = { ref: 'A4:' + L(H.length - 1) + (last + 1) };
+  ws['!freeze'] = { xSplit: 0, ySplit: 4 };
+  return ws;
+}
+function sumBy(rows, keyFn) { var m = {}; rows.forEach(function (x) { var k = keyFn(x), o = m[k] || (m[k] = { k: k, x: x, lines: 0, mim: 0, acc: 0, ret: 0, cb: 0, weekly: 0, arcade: 0, aff: 0 }); ['lines', 'mim', 'acc', 'ret', 'cb', 'weekly', 'arcade', 'aff'].forEach(function (f) { o[f] = Math.round((o[f] + (x[f] || 0)) * 100) / 100; }); }); return Object.keys(m).sort().map(function (k) { return m[k]; }); }
+function plDownload(wb, file) { XLSX.writeFile(wb, file); }
+function exportStoreWeek() {
+  var rows = storeAlloc(UI.week), label = weekLabel(UI.week, addDays(UI.week, 6)), note = 'Where each dollar of bonus was earned. EdgeLink weekly = lines + MiM + accessories − retention held − chargebacks, and matches the payroll sheet. Arcade is paid by Arcade. Affirm pays monthly (see the month-end export).';
+  var H1 = ['Store', 'State', 'Reps', 'Line pay', 'MiM', 'Accessories', 'Retention held', 'Chargebacks', 'EdgeLink weekly', 'Arcade'];
+  var st = sumBy(rows, function (x) { return x.store; }).map(function (o) { var reps = {}; rows.forEach(function (x) { if (x.store === o.k) reps[x.ntid] = 1; }); return [niceStore(o.k), stateOf(o.k), Object.keys(reps).length, o.lines, o.mim, o.acc, -o.ret, -o.cb, o.weekly, o.arcade]; });
+  var H2 = ['Rep', 'NTID', 'Store earned at', 'Home store', 'Line pay', 'MiM', 'Accessories', 'Retention held', 'Chargebacks', 'EdgeLink weekly', 'Arcade'];
+  var dt = rows.slice().sort(function (a, b) { return a.store < b.store ? -1 : a.store > b.store ? 1 : a.name < b.name ? -1 : 1; }).map(function (x) { return [x.name, x.ntid, niceStore(x.store), niceStore(x.home), x.lines, x.mim, x.acc, -x.ret, -x.cb, x.weekly, x.arcade]; });
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, plSheet('Bonus by store · ' + label, note, H1, st, 3, 'TOTAL'), 'Store totals');
+  XLSX.utils.book_append_sheet(wb, plSheet('Bonus by rep and store · ' + label, note, H2, dt, 4, 'TOTAL'), 'Rep x store detail');
+  plDownload(wb, 'Bonus_by_Store_PL_' + UI.week + '.xlsx'); audit('Export', 'Bonus by store · ' + label);
+}
+function monthWeeks(month) { var out = []; weeksWithData().forEach(function (w) { if (addDays(w, 6).slice(0, 7) === month) out.push(w); }); return out.sort(); }
+function exportStoreMonth() {
+  var month = $('pl-month').value, weeks = monthWeeks(month); if (!weeks.length) { toast('No pay weeks loaded for that month.'); return; }
+  var MON = ['January','February','March','April','May','June','July','August','September','October','November','December'], mlabel = MON[+month.slice(5) - 1] + ' ' + month.slice(0, 4);
+  var rows = []; weeks.forEach(function (w) { rows = rows.concat(storeAlloc(w)); });
+  var aff = affirmByStore(month); rows = rows.concat(aff.map(function (a) { return { week: '', ntid: a.ntid, name: a.name, home: a.home, store: a.store, lines: 0, mim: 0, acc: 0, ret: 0, cb: 0, weekly: 0, arcade: 0, aff: a.aff }; }));
+  var wl = weeks.map(function (w) { return weekLabel(w, addDays(w, 6)); }).join(', ');
+  var note = mlabel + ' = pay weeks ending in ' + MON[+month.slice(5) - 1] + ': ' + wl + '. Total bonus = EdgeLink weekly + Affirm. Arcade is paid by Arcade and shown on its own.';
+  var H1 = ['Store', 'State', 'Reps', 'Line pay', 'MiM', 'Accessories', 'Retention held', 'Chargebacks', 'EdgeLink weekly', 'Affirm', 'Total bonus', 'Arcade'];
+  var st = sumBy(rows, function (x) { return x.store; }).map(function (o) { var reps = {}; rows.forEach(function (x) { if (x.store === o.k) reps[x.ntid] = 1; }); return [niceStore(o.k), stateOf(o.k), Object.keys(reps).length, o.lines, o.mim, o.acc, -o.ret, -o.cb, o.weekly, o.aff, Math.round((o.weekly + o.aff) * 100) / 100, o.arcade]; });
+  var H2 = ['Store', 'Pay week', 'Line pay', 'MiM', 'Accessories', 'Retention held', 'Chargebacks', 'EdgeLink weekly', 'Arcade'];
+  var bw = sumBy(rows.filter(function (x) { return x.week; }), function (x) { return x.store + '|' + x.week; }).map(function (o) { var p = o.k.split('|'); return [niceStore(p[0]), weekLabel(p[1], addDays(p[1], 6)), o.lines, o.mim, o.acc, -o.ret, -o.cb, o.weekly, o.arcade]; });
+  var H3 = ['Rep', 'NTID', 'Store earned at', 'Home store', 'Line pay', 'MiM', 'Accessories', 'Retention held', 'Chargebacks', 'EdgeLink weekly', 'Affirm', 'Total bonus', 'Arcade'];
+  var dt = sumBy(rows, function (x) { return x.store + '|' + x.ntid; }).sort(function (a, b) { return a.k < b.k ? -1 : 1; }).map(function (o) { var x = o.x; return [x.name, x.ntid, niceStore(x.store), niceStore(x.home), o.lines, o.mim, o.acc, -o.ret, -o.cb, o.weekly, o.aff, Math.round((o.weekly + o.aff) * 100) / 100, o.arcade]; });
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, plSheet('Bonus by store · ' + mlabel, note, H1, st, 3, 'TOTAL'), 'Store totals');
+  XLSX.utils.book_append_sheet(wb, plSheet('Bonus by store and week · ' + mlabel, note, H2, bw, 2, 'TOTAL'), 'Store by week');
+  XLSX.utils.book_append_sheet(wb, plSheet('Bonus by rep and store · ' + mlabel, note, H3, dt, 4, 'TOTAL'), 'Rep x store detail');
+  plDownload(wb, 'Bonus_by_Store_PL_' + month + '.xlsx'); audit('Export', 'Bonus by store · ' + mlabel);
+}
+function monthOptions() { var m = {}; weeksWithData().forEach(function (w) { m[addDays(w, 6).slice(0, 7)] = 1; }); var cur = addDays(UI.week, 6).slice(0, 7); var MON = ['January','February','March','April','May','June','July','August','September','October','November','December']; return Object.keys(m).sort().reverse().map(function (k) { return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + MON[+k.slice(5) - 1] + ' ' + k.slice(0, 4) + '</option>'; }).join(''); }
 
 function showLF(w) { ['rep', 'coach', 'admin'].forEach(function (k) { $(k + '-lf').style.display = k === w ? 'flex' : 'none'; }); }
 ['r-ntid', 'r-first', 'r-last'].forEach(function (i) { $(i).addEventListener('keydown', function (e) { if (e.key === 'Enter') repLogin(); }); });
