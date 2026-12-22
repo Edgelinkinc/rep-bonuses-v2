@@ -1449,12 +1449,22 @@ function moveInv() {
 function unmoveInv(k) { var m = DB.invmoves[k]; delete DB.invmoves[k]; dbSave('invmoves', null, 'Invoice move undone: ' + k + (m ? ' (back to ' + m.from + ')' : '')); render(); }
 
 // ---------- bonus by store (P&L): where each dollar of bonus was earned ----------
-function storeKey(s) { return up(String(s || '').trim()); }
+// one spelling per store: RTBDI and the MiM report spell some stores differently, so match them to the roster's store names
+var STORE_CANON = null;
+function squash(s) { return up(s).replace(/[^A-Z0-9]/g, ''); }
+function editDist(a, b) { if (Math.abs(a.length - b.length) > 2) return 9; var d = [], i, j; for (i = 0; i <= a.length; i++) { d[i] = [i]; } for (j = 0; j <= b.length; j++) d[0][j] = j; for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; }
+function storeKey(s) {
+  var raw = up(String(s || '').trim()).replace(/\s*-\s*/, '-').replace(/\s+/g, ' ').replace(/\.$/, ''); if (!raw) return '';
+  if (!STORE_CANON) { STORE_CANON = {}; DB.roster.forEach(function (r) { var k = up(String(r.store || '').trim()); if (k) STORE_CANON[squash(k)] = k; }); }
+  var q = squash(raw); if (STORE_CANON[q]) return STORE_CANON[q];
+  if (!/^\d+\s*:/.test(raw)) { for (var k in STORE_CANON) if (k.slice(0, 2) === q.slice(0, 2) && editDist(q, k) <= 2) return STORE_CANON[k]; }
+  return raw;
+}
 // store a sale was rung at, found from the rep's own activations or accessory invoices
 function storeOfInv(ntid, inv) {
   inv = String(inv || '').replace(/^Order\s+/i, '').trim(); if (!inv) return '';
   for (var d in DB.acts) { var L = DB.acts[d] || []; for (var i = 0; i < L.length; i++) if (String(L[i].inv) === inv && aliasOf(L[i].u) === ntid) return storeKey(L[i].store); }
-  if (DB.mimacts[inv]) return storeKey(DB.mimacts[inv].store);
+  if (DB.mimacts[inv]) return mimStore(DB.mimacts[inv], ntid);
   for (var k in DB.salesinv) if (k.split('|')[1] === inv && aliasOf(DB.salesinv[k].u) === ntid) return k.split('|')[0];
   return '';
 }
@@ -1468,13 +1478,23 @@ function mimStoreMap() {
   MIM_STORE_MAP = {}; for (var k in votes) { var best = '', n = 0; for (var st in votes[k]) if (votes[k][st] > n) { n = votes[k][st]; best = st; } MIM_STORE_MAP[k] = best; }
   return MIM_STORE_MAP;
 }
+// MiM report: "dealer# : street address" -> the one store whose name is that street (unclear matches are left alone)
+function storeFromAddress(ms) {
+  var m = /^\d+\s*:\s*\d*\s*(.+)$/.exec(ms); if (!m) return '';
+  var NORM = function (t) { return ' ' + up(t).replace(/#.*$/, '').replace(/\b(SUITE|STE|SPACE|UNIT)\b.*$/, '').replace(/\bSTREET\b/g, 'ST').replace(/\bAVENUE\b/g, 'AVE').replace(/\bROAD\b/g, 'RD').replace(/\b(NW|NE|SW|SE)\b/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim() + ' '; };
+  var addr = NORM(m[1]), hits = [];
+  if (!STORE_CANON) storeKey('x');
+  for (var k in STORE_CANON) { var nm = NORM(STORE_CANON[k].replace(/^[A-Z]{2}\s*-\s*/, '')); if (nm.length > 4 && addr.indexOf(nm) >= 0) hits.push(STORE_CANON[k]); }
+  return hits.length === 1 ? hits[0] : '';
+}
 function mimStore(m, ntid) {
-  var ms = storeKey(m.store), map = mimStoreMap(); if (map[ms]) return map[ms];
+  var ms = storeKey(m.store), map = mimStoreMap(); if (map[ms]) return map[ms]; if (!/^\d+\s*:/.test(ms)) return ms;
+  var byAddr = storeFromAddress(ms); if (byAddr) return byAddr;
   var L = DB.acts[m.date] || []; for (var i = 0; i < L.length; i++) if (aliasOf(L[i].u) === ntid) return storeKey(L[i].store);
   return '';
 }
 function storeAlloc(ws) {
-  MIM_STORE_MAP = null; var data = buildPeriod(ws), out = [];
+  MIM_STORE_MAP = null; STORE_CANON = null; var data = buildPeriod(ws), out = [];
   data.reps.forEach(function (r) {
     var c = computeRep(r), home = storeKey(r.homeStore || r.store || (rosterMap()[r.ntid] || {}).store) || 'NO STORE', S = {};
     var g = function (st) { st = storeKey(st) || home; return S[st] || (S[st] = { lines: 0, mrc: 0, mim: 0, accProf: 0, acc: 0, ret: 0, cb: 0, arcade: 0 }); };
