@@ -1014,7 +1014,7 @@ function runUpload(type) {
   });
 }
 
-var REP_VIEW_CLOSED = true;   // rep pay slips hidden while under construction; HR/Admin and coaches unaffected
+var REP_VIEW_CLOSED = false;   // rep pay slips hidden while under construction; HR/Admin and coaches unaffected
 // ---------- app state ----------
 var UI = { tab: 'overview', week: null, viewRep: null, slipTab: 'pay', open: false, inv: {}, cbFilter: 'all', rosterFilter: 'Active', logFilter: 'All', coachFilter: 'all', q: '' };
 var NAV_ADMIN = [['overview', 'Payouts'], ['upload', 'Upload reports'], ['cbs', 'Chargebacks'], ['mim', 'MiM & retention'], ['mimmatch', 'Match MiM'], ['moves', 'Move sales'], ['roster', 'Roster'], ['log', 'Login log'], ['rates', 'Rates & settings'], ['structure', 'Structure']];
@@ -1026,7 +1026,8 @@ function launchApp() {
   UI.tab = role === 'rep' ? 'slip' : 'overview';
   render();
 }
-function signOut() { role = null; curRep = null; myCoachName = null; UI.viewRep = null; $('app').style.display = 'none'; $('login').style.display = 'flex'; showLF('rep'); ['r-ntid', 'r-first', 'r-last', 'a-pin', 'c-pin'].forEach(function (i) { if ($(i)) $(i).value = ''; }); }
+var STAY_KEY = 'rv3_stay_admin';   // Microsoft admin stays signed in on this browser until Sign out
+function signOut() { try { localStorage.removeItem(STAY_KEY); } catch (e) {} role = null; curRep = null; myCoachName = null; UI.viewRep = null; $('app').style.display = 'none'; $('login').style.display = 'flex'; showLF('rep'); ['r-ntid', 'r-first', 'r-last', 'a-pin', 'c-pin'].forEach(function (i) { if ($(i)) $(i).value = ''; }); }
 
 // ---------- sign-in ----------
 function repLogin() {
@@ -1056,7 +1057,7 @@ function completeMs(account, intent) {
     var c = (DB.settings.coachEmails || {})[email];
     if (!c) { logLogin({ PersonRole: 'Coach', Identifier: email, PersonName: email, Result: 'Failed', Reason: 'Email not mapped to a coach' }); $('c-err').textContent = 'Signed in as ' + email + ' but that email is not mapped to a coach. Contact HR.'; $('c-err').style.display = 'block'; return; }
     role = 'coach'; myCoachName = c;
-  } else role = 'admin';
+  } else { role = 'admin'; try { localStorage.setItem(STAY_KEY, email); } catch (e) {} }
   logLogin({ PersonRole: role === 'admin' ? 'Admin' : 'Coach', Identifier: email, PersonName: role === 'coach' ? myCoachName : email, Result: 'Success' });
   updateSyncBadge(); launchApp();
   spPull(function (ok) { if (ok) { toast('Data loaded from SharePoint.'); render(); } });
@@ -1598,14 +1599,21 @@ $('c-pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') coa
 dbLoad();
 window.addEventListener('load', function () {
   // reps (and everyone) get fresh data through the anonymous flow when it is set
-  spPull(function () { if (role) render(); });
-  if (!msalReady()) return;
+  var stay = ''; try { stay = localStorage.getItem(STAY_KEY) || ''; } catch (e0) {}
+  function freshData() { spPull(function () { if (role) render(); }); }
+  if (!stay) freshData();
+  if (!msalReady()) { if (stay) freshData(); return; }
   getMsal().handleRedirectPromise().then(function (res) {
     var intent = ''; try { intent = localStorage.getItem('rv3_ms_intent') || ''; localStorage.removeItem('rv3_ms_intent'); } catch (e) {}
     if (res && res.account && intent) { completeMs(res.account, intent); return; }
-    try { var a = getMsal().getAllAccounts(); if (a && a.length) msalAccount = a[0]; } catch (e2) {}
+    try { var a = getMsal().getAllAccounts(); if (a && a.length) msalAccount = a.filter(function (x) { return (x.username || '').toLowerCase() === stay; })[0] || a[0]; } catch (e2) {}
     updateSyncBadge();
-  }).catch(function (e) { console.error(e); });
+    if (!stay) return;
+    // admin signed in earlier on this browser: go straight back in if Microsoft still has a valid session
+    if (!msalAccount || (msalAccount.username || '').toLowerCase() !== stay) { freshData(); return; }
+    var acct = msalAccount;
+    getMsal().acquireTokenSilent({ scopes: [spHost() + '/AllSites.Write'], account: acct }).then(function () { return true; }, function () { return false; }).then(function (ok) { if (ok && !role) completeMs(acct, 'admin'); else freshData(); });
+  }).catch(function (e) { console.error(e); if (stay && !role) freshData(); });
 });
 
 </script>
